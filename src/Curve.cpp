@@ -1,6 +1,8 @@
 #include "PCH.h"
 #include "Curve.h"
 
+#include "XPManager.h"
+
 namespace Curve
 {
     namespace
@@ -99,10 +101,16 @@ namespace Curve
     void RefreshPlayerThreshold(bool a_preserveProgress)
     {
         auto* player = RE::PlayerCharacter::GetSingleton();
-        if (!player) return;
+        if (!player) {
+            XPManager::RefreshSnapshot();
+            return;
+        }
 
         auto* skills = player->GetInfoRuntimeData().skills;
-        if (!skills || !skills->data) return;
+        if (!skills || !skills->data) {
+            XPManager::RefreshSnapshot();
+            return;
+        }
 
         auto* data = skills->data;
         const std::uint16_t level = player->GetLevel();
@@ -125,5 +133,6 @@ namespace Curve
 
         data->levelThreshold = newThreshold;
         SyncHUDMeterPoints(data->xp);
+        XPManager::RefreshSnapshot();
     }
 }

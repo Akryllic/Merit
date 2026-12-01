@@ -18,6 +18,7 @@ namespace XPManager
             std::string label;
             bool applyGlobalMult{ true };
             bool showHud{ true };
+            std::string breakdown;
         };
 
         struct StoredEvent
@@ -27,10 +28,13 @@ namespace XPManager
             float finalPoints{ 0.0f };
             std::string sourceTag;
             std::string label;
+            std::string breakdown;
         };
 
         std::mutex g_queueMutex;
         std::vector<PendingGrant> g_pending;
+        std::atomic<bool> g_hasPending{ false };
+        std::atomic<bool> g_menuOpen{ false };
 
         std::mutex g_historyMutex;
         std::vector<StoredEvent> g_history;
@@ -46,7 +50,12 @@ namespace XPManager
         std::atomic<bool> g_snapAtCap{ false };
         std::atomic<bool> g_snapValid{ false };
 
-        void PushHistory(float a_raw, float a_final, std::string_view a_tag, std::string_view a_label)
+        void PushHistory(
+            float a_raw,
+            float a_final,
+            std::string_view a_tag,
+            std::string_view a_label,
+            std::string_view a_breakdown)
         {
             const std::lock_guard<std::mutex> lock(g_historyMutex);
             if (g_history.size() >= kMaxRecentEvents) {
@@ -57,7 +66,8 @@ namespace XPManager
                 a_raw,
                 a_final,
                 std::string(a_tag),
-                std::string(a_label) });
+                std::string(a_label),
+                std::string(a_breakdown) });
         }
 
         [[nodiscard]] std::string FormatXPText(float a_amount, std::uint32_t a_count, std::string_view a_label)
@@ -88,8 +98,12 @@ namespace XPManager
             const std::uint16_t lvl = player->GetLevel();
             g_snapLevel.store(lvl, std::memory_order_relaxed);
             g_snapXP.store(skills->data->xp, std::memory_order_relaxed);
-            g_snapThreshold.store(Curve::GetThreshold(lvl), std::memory_order_relaxed);
-            g_snapAtCap.store(Curve::IsAtLevelCap(lvl), std::memory_order_relaxed);
+            {
+                const auto guard = Settings::Lock();
+                const auto& cfg = Settings::Mutable();
+                g_snapThreshold.store(Curve::GetThresholdForConfig(lvl, cfg), std::memory_order_relaxed);
+                g_snapAtCap.store(cfg.maxPlayerLevel > 0 && static_cast<int>(lvl) >= cfg.maxPlayerLevel, std::memory_order_relaxed);
+            }
             g_snapValid.store(true, std::memory_order_relaxed);
         }
 
@@ -132,7 +146,8 @@ namespace XPManager
         std::string a_sourceTag,
         std::string a_label,
         bool a_applyGlobalMult,
-        bool a_showHud)
+        bool a_showHud,
+        std::string a_breakdown)
     {
         const std::lock_guard<std::mutex> lock(g_queueMutex);
         g_pending.push_back(PendingGrant{
@@ -140,7 +155,9 @@ namespace XPManager
             std::move(a_sourceTag),
             std::move(a_label),
             a_applyGlobalMult,
-            a_showHud });
+            a_showHud,
+            std::move(a_breakdown) });
+        g_hasPending.store(true, std::memory_order_release);
     }
 
     float GrantImmediate(
@@ -148,7 +165,8 @@ namespace XPManager
         std::string_view a_sourceTag,
         std::string_view a_label,
         bool a_applyGlobalMult,
-        bool a_showHud)
+        bool a_showHud,
+        std::string_view a_breakdown)
     {
         if (!std::isfinite(a_rawPoints) || a_rawPoints == 0.0f) return 0.0f;
 
@@ -177,13 +195,27 @@ namespace XPManager
         data->xp = std::max(0.0f, oldXP + finalPoints);
         const float applied = data->xp - oldXP;
 
-        PushHistory(a_rawPoints, applied, a_sourceTag, a_label);
+        std::string fullBreakdown;
+        if (!a_breakdown.empty()) {
+            if (a_applyGlobalMult && std::abs(cfg.globalXPMult - 1.0f) >= 0.001f) {
+                fullBreakdown = std::format("{} x Global {:.2f} = {:+.1f} XP", a_breakdown, cfg.globalXPMult, applied);
+            } else {
+                fullBreakdown = std::format("{} = {:+.1f} XP", a_breakdown, applied);
+            }
+        } else if (a_applyGlobalMult && std::abs(cfg.globalXPMult - 1.0f) >= 0.001f) {
+            fullBreakdown = std::format("Base {:.1f} x Global {:.2f} = {:+.1f} XP", a_rawPoints, cfg.globalXPMult, applied);
+        } else {
+            fullBreakdown = std::format("Base {:.1f} = {:+.1f} XP", a_rawPoints, applied);
+        }
+
+        PushHistory(a_rawPoints, applied, a_sourceTag, a_label, fullBreakdown);
         logger::info(
-            "Awarded {:.2f} XP (raw {:.2f}, source={}, label='{}'): {:.2f} -> {:.2f} / {:.2f}.",
+            "Awarded {:.2f} XP (raw {:.2f}, source={}, label='{}', math='{}'): {:.2f} -> {:.2f} / {:.2f}.",
             applied,
             a_rawPoints,
             a_sourceTag,
             a_label,
+            fullBreakdown,
             oldXP,
             data->xp,
             data->levelThreshold);
@@ -215,25 +247,35 @@ namespace XPManager
         if (const auto idx = Settings::SkillIndex(a_skill)) {
             skillLabel = Settings::kSkills[*idx].label;
         }
-        PushHistory(a_xpDelta, a_xpDelta, "Skill", skillLabel);
+        PushHistory(
+            a_xpDelta,
+            a_xpDelta,
+            "Skill",
+            skillLabel,
+            std::format("{} rank-up = {:+.1f} XP", skillLabel, a_xpDelta));
         RefreshAtomicSnapshot();
     }
 
     void Update()
     {
-        std::vector<PendingGrant> drained;
-        {
-            const std::lock_guard<std::mutex> lock(g_queueMutex);
-            if (!g_pending.empty()) {
-                drained.swap(g_pending);
+        if (g_hasPending.load(std::memory_order_acquire)) {
+            std::vector<PendingGrant> drained;
+            {
+                const std::lock_guard<std::mutex> lock(g_queueMutex);
+                if (!g_pending.empty()) {
+                    drained.swap(g_pending);
+                }
+                g_hasPending.store(false, std::memory_order_relaxed);
+            }
+
+            for (const auto& req : drained) {
+                (void)GrantImmediate(req.rawPoints, req.sourceTag, req.label, req.applyGlobalMult, req.showHud, req.breakdown);
             }
         }
 
-        for (const auto& req : drained) {
-            (void)GrantImmediate(req.rawPoints, req.sourceTag, req.label, req.applyGlobalMult, req.showHud);
+        if (g_menuOpen.load(std::memory_order_relaxed)) {
+            RefreshAtomicSnapshot();
         }
-
-        RefreshAtomicSnapshot();
 
         if (g_coalescedXP <= 0.0f) return;
 
@@ -254,6 +296,7 @@ namespace XPManager
         {
             const std::lock_guard<std::mutex> lock(g_queueMutex);
             g_pending.clear();
+            g_hasPending.store(false, std::memory_order_relaxed);
         }
         {
             const std::lock_guard<std::mutex> lock(g_historyMutex);
@@ -262,6 +305,17 @@ namespace XPManager
         g_coalescedXP = 0.0f;
         g_coalescedCount = 0;
         g_coalescedLabel.clear();
+        g_snapValid.store(false, std::memory_order_relaxed);
+    }
+
+    void RefreshSnapshot()
+    {
+        RefreshAtomicSnapshot();
+    }
+
+    void SetMenuOpen(bool a_open) noexcept
+    {
+        g_menuOpen.store(a_open, std::memory_order_relaxed);
     }
 
     std::vector<XPEventRecord> RecentEventsSnapshot()
@@ -276,7 +330,8 @@ namespace XPManager
                 it->rawPoints,
                 it->finalPoints,
                 it->sourceTag,
-                it->label });
+                it->label,
+                it->breakdown });
         }
         return out;
     }

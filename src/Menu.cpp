@@ -5,7 +5,10 @@
 
 #include "Curve.h"
 #include "Hooks.h"
+#include "Overrides.h"
+#include "Serialization.h"
 #include "Settings.h"
+#include "Sources.h"
 #include "XPManager.h"
 
 namespace
@@ -21,6 +24,7 @@ namespace
             task->AddTask([a_preserveCurveProgress]() {
                 Curve::RefreshPlayerThreshold(a_preserveCurveProgress);
                 Hooks::SyncSkillXPGMST();
+                Sources::SyncGraceTarget();
             });
         }
     }
@@ -121,6 +125,17 @@ namespace
         void OnOpen() override
         {
             RefreshPresetList();
+            XPManager::SetMenuOpen(true);
+            if (auto* task = SKSE::GetTaskInterface()) {
+                task->AddTask([]() {
+                    XPManager::RefreshSnapshot();
+                });
+            }
+        }
+
+        void OnClose() override
+        {
+            XPManager::SetMenuOpen(false);
         }
 
         void Draw() override
@@ -150,9 +165,17 @@ namespace
 
             FUCK::Spacing();
 
-            if (FUCK::BeginTabBar("MeritPhase1Tabs")) {
+            if (FUCK::BeginTabBar("MeritSettingsTabs")) {
                 if (FUCK::BeginTabItem("General & Curve")) {
                     DrawGeneralAndCurveTab(status.valid ? status.level : 1);
+                    FUCK::EndTabItem();
+                }
+                if (FUCK::BeginTabItem("XP Sources")) {
+                    DrawXPSourcesTab();
+                    FUCK::EndTabItem();
+                }
+                if (FUCK::BeginTabItem("Kill XP")) {
+                    DrawKillXPTab();
                     FUCK::EndTabItem();
                 }
                 if (FUCK::BeginTabItem("Hybrid Skill-XP")) {
@@ -196,6 +219,22 @@ namespace
             DispatchGameThreadRefresh(a_curveChanged && preserve);
         }
 
+        void DrawDragFloatCommit(const char* a_label, float* a_val, float a_speed, float a_min, float a_max, const char* a_fmt = "%.1f")
+        {
+            FUCK::DragFloat(a_label, a_val, a_speed, a_min, a_max, a_fmt);
+            if (FUCK::IsItemDeactivatedAfterEdit()) {
+                CommitConfigChange(false);
+            }
+        }
+
+        void DrawSliderFloatCommit(const char* a_label, float* a_val, float a_min, float a_max, const char* a_fmt = "%.2f")
+        {
+            FUCK::SliderFloat(a_label, a_val, a_min, a_max, a_fmt);
+            if (FUCK::IsItemDeactivatedAfterEdit()) {
+                CommitConfigChange(false);
+            }
+        }
+
         void DrawGeneralAndCurveTab(std::uint16_t a_playerLevel)
         {
             FUCK::SeparatorText("Presets & Diagnostics");
@@ -233,15 +272,34 @@ namespace
                 }
             }
             FUCK::SameLine();
+            if (FUCK::Button("Reload Overrides")) {
+                if (auto* task = SKSE::GetTaskInterface()) {
+                    task->AddTask([]() {
+                        Overrides::Load();
+                    });
+                }
+                _statusBanner = "Queued Overrides/*.toml reload on the game thread.";
+            }
+            FUCK::SetTooltip("Reloads all Data/SKSE/Plugins/Merit/Overrides/**/*.toml files against loaded forms.");
+
+            FUCK::SameLine();
             if (FUCK::Button("Test +50 XP")) {
                 if (auto* task = SKSE::GetTaskInterface()) {
                     task->AddTask([]() {
-                        (void)XPManager::GrantImmediate(50.0f, "Test", "Test", true, true);
+                        (void)XPManager::GrantImmediate(50.0f, "Test", "Test", true, true, "FLICK Test Grant 50.0");
                     });
                 }
                 _statusBanner = "Queued +50 Merit XP test grant.";
             }
             FUCK::SetTooltip("Awards 50 base Merit XP (scaled by Global XP Multiplier) on the game thread.");
+
+            const auto ovSummary = Overrides::GetSummary();
+            FUCK::TextDisabled(
+                "Drop-in Overrides: %zu file(s), %zu plugin rule(s), %zu form rule(s)  |  Co-save objectives: %zu",
+                ovSummary.fileCount,
+                ovSummary.pluginRuleCount,
+                ovSummary.formRuleCount,
+                Serialization::RewardedObjectiveCount());
 
             FUCK::InputText("Export Name", _exportName, sizeof(_exportName));
             if (FUCK::Button("Export Preset TOML")) {
@@ -380,6 +438,175 @@ namespace
             DrawCurvePreview(cfg, a_playerLevel);
         }
 
+        void DrawXPSourcesTab()
+        {
+            const auto guard = Settings::Lock();
+            auto& cfg = Settings::Mutable();
+
+            if (FUCK::CollapsingHeader("Quests & Objectives", ImGuiTreeNodeFlags_DefaultOpen)) {
+                auto& q = cfg.quests;
+                if (FUCK::Checkbox("Enable Quest & Objective XP", &q.enabled)) CommitConfigChange(false);
+
+                FUCK::BeginDisabled(!q.enabled);
+                if (FUCK::Checkbox("Award Per-Objective XP", &q.objectivesEnabled)) CommitConfigChange(false);
+                if (FUCK::Checkbox("Require Journal-Displayed Objective", &q.requireDisplayedObjective)) CommitConfigChange(false);
+                FUCK::SetTooltip("Ignores silent internal stage-tracking objectives that never appear in the player's journal.");
+                if (FUCK::Checkbox("Honor NoStatsTracking Objective Flag", &q.honorNoStatsTrackingFlag)) CommitConfigChange(false);
+                if (FUCK::Checkbox("Filter Unnamed / Zero-Objective Quests", &q.filterUnnamedOrEmpty)) CommitConfigChange(false);
+
+                DrawSliderFloatCommit("New Game Grace Window", &q.newGameGraceSeconds, 0.0f, 60.0f, "%.1f s");
+                FUCK::SetTooltip("Unpaused gameplay seconds after starting a new game during which startup utility quests grant 0 XP.");
+                DrawSliderFloatCommit("Post-Load Grace Window", &q.postLoadGraceSeconds, 0.0f, 30.0f, "%.1f s");
+                FUCK::SetTooltip("Unpaused gameplay seconds after loading a save during which maintenance quests grant 0 XP.");
+                DrawSliderFloatCommit("Repeatable Radiant Multiplier", &q.radiantQuestMult, 0.0f, 2.0f, "%.2fx");
+
+                DrawDragFloatCommit("Standard Objective XP", &q.objectiveXP, 0.5f, 0.0f, 500.0f, "%.1f XP");
+                DrawDragFloatCommit("Misc Objective XP", &q.miscObjectiveXP, 0.5f, 0.0f, 500.0f, "%.1f XP");
+
+                FUCK::SeparatorText("Quest Completion XP by Category");
+                DrawDragFloatCommit("Main Quest", &q.mainQuestXP, 1.0f, 0.0f, 2000.0f, "%.0f XP");
+                DrawDragFloatCommit("Daedric Quest", &q.daedricQuestXP, 1.0f, 0.0f, 2000.0f, "%.0f XP");
+                DrawDragFloatCommit("Dawnguard", &q.dawnguardXP, 1.0f, 0.0f, 2000.0f, "%.0f XP");
+                DrawDragFloatCommit("Dragonborn", &q.dragonbornXP, 1.0f, 0.0f, 2000.0f, "%.0f XP");
+                DrawDragFloatCommit("Civil War", &q.civilWarXP, 1.0f, 0.0f, 2000.0f, "%.0f XP");
+                DrawDragFloatCommit("College of Winterhold", &q.magesGuildXP, 1.0f, 0.0f, 2000.0f, "%.0f XP");
+                DrawDragFloatCommit("Thieves Guild", &q.thievesGuildXP, 1.0f, 0.0f, 2000.0f, "%.0f XP");
+                DrawDragFloatCommit("Dark Brotherhood", &q.darkBrotherhoodXP, 1.0f, 0.0f, 2000.0f, "%.0f XP");
+                DrawDragFloatCommit("Companions", &q.companionsXP, 1.0f, 0.0f, 2000.0f, "%.0f XP");
+                DrawDragFloatCommit("Side Quest", &q.sideQuestXP, 1.0f, 0.0f, 2000.0f, "%.0f XP");
+                DrawDragFloatCommit("Misc Quest", &q.miscQuestXP, 1.0f, 0.0f, 2000.0f, "%.0f XP");
+                DrawDragFloatCommit("Untyped (None)", &q.noneTypeQuestXP, 1.0f, 0.0f, 2000.0f, "%.0f XP");
+                FUCK::EndDisabled();
+            }
+
+            if (FUCK::CollapsingHeader("Location Discovery & Clearing")) {
+                auto& ex = cfg.exploration;
+                if (FUCK::Checkbox("Enable Map Marker Discovery XP", &ex.discoveryEnabled)) CommitConfigChange(false);
+                if (FUCK::Checkbox("Enable Location Clearing XP", &ex.clearingEnabled)) CommitConfigChange(false);
+                DrawSliderFloatCommit("Repeat-Clear Multiplier", &ex.repeatClearMult, 0.0f, 1.0f, "%.2fx");
+                FUCK::SetTooltip("Multiplier applied on subsequent clears after a dungeon respawns (first clear pays 1.00x).");
+
+                FUCK::BeginDisabled(!ex.discoveryEnabled);
+                FUCK::SeparatorText("Discovery XP");
+                DrawDragFloatCommit("City##Disc", &ex.discovery.cityXP, 0.5f, 0.0f, 500.0f, "%.0f XP");
+                DrawDragFloatCommit("Town##Disc", &ex.discovery.townXP, 0.5f, 0.0f, 500.0f, "%.0f XP");
+                DrawDragFloatCommit("Settlement##Disc", &ex.discovery.settlementXP, 0.5f, 0.0f, 500.0f, "%.0f XP");
+                DrawDragFloatCommit("Cave##Disc", &ex.discovery.caveXP, 0.5f, 0.0f, 500.0f, "%.0f XP");
+                DrawDragFloatCommit("Camp##Disc", &ex.discovery.campXP, 0.5f, 0.0f, 500.0f, "%.0f XP");
+                DrawDragFloatCommit("Fort##Disc", &ex.discovery.fortXP, 0.5f, 0.0f, 500.0f, "%.0f XP");
+                DrawDragFloatCommit("Nordic Ruin##Disc", &ex.discovery.nordicRuinXP, 0.5f, 0.0f, 500.0f, "%.0f XP");
+                DrawDragFloatCommit("Dwemer Ruin##Disc", &ex.discovery.dwemerRuinXP, 0.5f, 0.0f, 500.0f, "%.0f XP");
+                DrawDragFloatCommit("Dragon Lair##Disc", &ex.discovery.dragonLairXP, 0.5f, 0.0f, 500.0f, "%.0f XP");
+                DrawDragFloatCommit("Standing Stone##Disc", &ex.discovery.doomstoneXP, 0.5f, 0.0f, 500.0f, "%.0f XP");
+                DrawDragFloatCommit("Shrine##Disc", &ex.discovery.shrineXP, 0.5f, 0.0f, 500.0f, "%.0f XP");
+                DrawDragFloatCommit("Orc Stronghold##Disc", &ex.discovery.orcStrongholdXP, 0.5f, 0.0f, 500.0f, "%.0f XP");
+                DrawDragFloatCommit("Giant Camp##Disc", &ex.discovery.giantCampXP, 0.5f, 0.0f, 500.0f, "%.0f XP");
+                DrawDragFloatCommit("Grove##Disc", &ex.discovery.groveXP, 0.5f, 0.0f, 500.0f, "%.0f XP");
+                DrawDragFloatCommit("Landmark##Disc", &ex.discovery.landmarkXP, 0.5f, 0.0f, 500.0f, "%.0f XP");
+                DrawDragFloatCommit("Fallback Default##Disc", &ex.discovery.defaultXP, 0.5f, 0.0f, 500.0f, "%.0f XP");
+                FUCK::EndDisabled();
+
+                FUCK::BeginDisabled(!ex.clearingEnabled);
+                FUCK::SeparatorText("Location Clearing XP");
+                DrawDragFloatCommit("Cave##Clr", &ex.clearing.caveXP, 1.0f, 0.0f, 1000.0f, "%.0f XP");
+                DrawDragFloatCommit("Camp##Clr", &ex.clearing.campXP, 1.0f, 0.0f, 1000.0f, "%.0f XP");
+                DrawDragFloatCommit("Fort##Clr", &ex.clearing.fortXP, 1.0f, 0.0f, 1000.0f, "%.0f XP");
+                DrawDragFloatCommit("Nordic Ruin##Clr", &ex.clearing.nordicRuinXP, 1.0f, 0.0f, 1000.0f, "%.0f XP");
+                DrawDragFloatCommit("Dwemer Ruin##Clr", &ex.clearing.dwemerRuinXP, 1.0f, 0.0f, 1000.0f, "%.0f XP");
+                DrawDragFloatCommit("Dragon Lair##Clr", &ex.clearing.dragonLairXP, 1.0f, 0.0f, 1000.0f, "%.0f XP");
+                DrawDragFloatCommit("Shrine##Clr", &ex.clearing.shrineXP, 1.0f, 0.0f, 1000.0f, "%.0f XP");
+                DrawDragFloatCommit("Orc Stronghold##Clr", &ex.clearing.orcStrongholdXP, 1.0f, 0.0f, 1000.0f, "%.0f XP");
+                DrawDragFloatCommit("Giant Camp##Clr", &ex.clearing.giantCampXP, 1.0f, 0.0f, 1000.0f, "%.0f XP");
+                DrawDragFloatCommit("Fallback Default##Clr", &ex.clearing.defaultXP, 1.0f, 0.0f, 1000.0f, "%.0f XP");
+                FUCK::EndDisabled();
+            }
+
+            if (FUCK::CollapsingHeader("Books & Lore Reading")) {
+                auto& bk = cfg.books;
+                if (FUCK::Checkbox("Enable First-Time Book Reading XP", &bk.enabled)) CommitConfigChange(false);
+
+                FUCK::BeginDisabled(!bk.enabled);
+                FUCK::DragInt("Minimum Gold Value", &bk.minValue, 0.5f, 0, 1000, "%d g");
+                if (FUCK::IsItemDeactivatedAfterEdit()) {
+                    bk.minValue = std::clamp(bk.minValue, 0, 10000);
+                    CommitConfigChange(false);
+                }
+
+                DrawDragFloatCommit("Book Base XP", &bk.baseXP, 0.25f, 0.0f, 200.0f, "%.1f XP");
+                DrawSliderFloatCommit("Value Sqrt Multiplier", &bk.valueSqrtMult, 0.0f, 5.0f, "%.2f");
+                DrawDragFloatCommit("Max XP per Book", &bk.maxXP, 0.5f, 1.0f, 500.0f, "%.1f XP");
+
+                if (FUCK::Checkbox("Exclude Notes, Letters, Scrolls & Recipes", &bk.excludeNotesAndRecipes)) CommitConfigChange(false);
+                if (FUCK::Checkbox("Exclude Skill Books", &bk.excludeSkillBooks)) CommitConfigChange(false);
+                if (FUCK::Checkbox("Exclude Spell Tomes", &bk.excludeSpellTomes)) CommitConfigChange(false);
+
+                auto previewBook = [&](int a_val) {
+                    return std::min(bk.maxXP, bk.baseXP + std::sqrt(static_cast<float>(a_val)) * bk.valueSqrtMult);
+                };
+                FUCK::TextDisabled(
+                    "Sample curve: 25g -> %.1f XP  |  75g -> %.1f XP  |  250g -> %.1f XP",
+                    previewBook(25),
+                    previewBook(75),
+                    previewBook(250));
+                FUCK::EndDisabled();
+            }
+        }
+
+        void DrawKillXPTab()
+        {
+            const auto guard = Settings::Lock();
+            auto& cfg = Settings::Mutable();
+            auto& kl = cfg.kills;
+
+            FUCK::SeparatorText("Kill Attribution & Anti-Cheese");
+            if (FUCK::Checkbox("Enable Dynamic Kill XP", &kl.enabled)) CommitConfigChange(false);
+
+            FUCK::BeginDisabled(!kl.enabled);
+            if (FUCK::Checkbox("Hostile Enemies Only", &kl.hostileOnly)) CommitConfigChange(false);
+            FUCK::SetTooltip("Suppresses XP from murdering friendly NPCs, town guards, or passive wildlife.");
+
+            DrawSliderFloatCommit("Damage Contribution Threshold", &kl.damageThreshold, 0.0f, 1.0f, "%.2f");
+            FUCK::SetTooltip("Fraction of an enemy's effective max health the player team must deal to earn Kill XP.");
+
+            if (FUCK::Checkbox("Count Summon & Reanimated Minion Damage", &kl.countMinionDamage)) CommitConfigChange(false);
+            if (FUCK::Checkbox("Count Follower Damage Toward Threshold", &kl.countFollowerDamage)) CommitConfigChange(false);
+            if (FUCK::Checkbox("Award XP for Killing Enemy Summons / Reanimates", &kl.killSummonedOrReanimatedXP)) CommitConfigChange(false);
+            FUCK::SetTooltip("Keep Off so self-summon or necromancer minion farming never yields XP.");
+
+            DrawSliderFloatCommit("Environmental / Shout Tag Window", &kl.environmentalTagWindow, 0.0f, 30.0f, "%.1f s");
+            FUCK::SetTooltip("Credits fall or trap kills after pushing an enemy with Unrelenting Force or a shield bash.");
+
+            FUCK::SeparatorText("Level-Gap & Boss Scaling");
+            DrawSliderFloatCommit("Level-Gap Exponent", &kl.levelFactor, 0.0f, 2.0f, "%.2f");
+            FUCK::SetTooltip("Scales XP by clamp((enemyLevel / playerLevel)^Exponent, Min, Max).");
+            DrawSliderFloatCommit("Min Level Multiplier", &kl.minLevelMult, 0.0f, 1.0f, "%.2fx");
+            DrawSliderFloatCommit("Max Level Multiplier", &kl.maxLevelMult, 1.0f, 5.0f, "%.2fx");
+            DrawSliderFloatCommit("Dungeon Boss Multiplier", &kl.bossMult, 1.0f, 5.0f, "%.2fx");
+            DrawSliderFloatCommit("Unique NPC Multiplier", &kl.uniqueMult, 1.0f, 5.0f, "%.2fx");
+
+            FUCK::SeparatorText("Engaged Party Split");
+            if (FUCK::Checkbox("Enable Engaged Follower Split", &kl.partySplitEnabled)) CommitConfigChange(false);
+            FUCK::BeginDisabled(!kl.partySplitEnabled);
+            DrawDragFloatCommit("Engagement Radius", &kl.partyEngageRadius, 25.0f, 500.0f, 10000.0f, "%.0f u");
+            FUCK::SetTooltip("Followers waiting outside this radius or passive pets/mounts never reduce your XP.");
+            DrawSliderFloatCommit("Penalty per Engaged Follower", &kl.perFollowerPenalty, 0.0f, 0.50f, "%.2f");
+            DrawSliderFloatCommit("Minimum Party Multiplier Floor", &kl.minPartyMult, 0.10f, 1.0f, "%.2fx");
+            FUCK::EndDisabled();
+
+            FUCK::SeparatorText("Archetype Base XP (Zero-Patcher)");
+            DrawDragFloatCommit("Dragon", &kl.baseXP.dragon, 1.0f, 0.0f, 2000.0f, "%.0f XP");
+            DrawDragFloatCommit("Dragon Priest", &kl.baseXP.dragonPriest, 1.0f, 0.0f, 2000.0f, "%.0f XP");
+            DrawDragFloatCommit("Giant / Lurker", &kl.baseXP.giant, 1.0f, 0.0f, 2000.0f, "%.0f XP");
+            DrawDragFloatCommit("Daedra", &kl.baseXP.daedra, 0.5f, 0.0f, 1000.0f, "%.0f XP");
+            DrawDragFloatCommit("Dwarven Automaton", &kl.baseXP.dwarvenAutomaton, 0.5f, 0.0f, 1000.0f, "%.0f XP");
+            DrawDragFloatCommit("Vampire", &kl.baseXP.vampire, 0.5f, 0.0f, 1000.0f, "%.0f XP");
+            DrawDragFloatCommit("Humanoid", &kl.baseXP.humanoid, 0.5f, 0.0f, 1000.0f, "%.0f XP");
+            DrawDragFloatCommit("Undead / Ghost", &kl.baseXP.undead, 0.5f, 0.0f, 1000.0f, "%.0f XP");
+            DrawDragFloatCommit("Beast / Creature", &kl.baseXP.beast, 0.5f, 0.0f, 1000.0f, "%.0f XP");
+            DrawDragFloatCommit("Critter", &kl.baseXP.critter, 0.25f, 0.0f, 200.0f, "%.1f XP");
+            FUCK::EndDisabled();
+        }
+
         void DrawHybridSkillXPTab()
         {
             const auto guard = Settings::Lock();
@@ -439,7 +666,7 @@ namespace
 
         void DrawRecentFeedTab()
         {
-            FUCK::SeparatorText("Recent XP Events (Last 50)");
+            FUCK::SeparatorText("Recent XP Events (Hover Any Entry for Formula Breakdown)");
             const auto events = XPManager::RecentEventsSnapshot();
             if (events.empty()) {
                 FUCK::TextDisabled("No Merit XP events recorded in this session yet.");
@@ -457,12 +684,19 @@ namespace
                     FUCK::TableNextRow();
                     FUCK::TableNextColumn();
                     FUCK::TextDisabled("%.0fs ago", ev.ageSeconds);
+                    if (!ev.breakdown.empty()) FUCK::SetTooltip(ev.breakdown.c_str());
+
                     FUCK::TableNextColumn();
                     FUCK::Text("%s", ev.sourceTag.c_str());
+                    if (!ev.breakdown.empty()) FUCK::SetTooltip(ev.breakdown.c_str());
+
                     FUCK::TableNextColumn();
                     FUCK::Text("%s", ev.label.c_str());
+                    if (!ev.breakdown.empty()) FUCK::SetTooltip(ev.breakdown.c_str());
+
                     FUCK::TableNextColumn();
                     FUCK::TextColored(kAccentGold, "%+.1f XP", ev.finalPoints);
+                    if (!ev.breakdown.empty()) FUCK::SetTooltip(ev.breakdown.c_str());
                 }
                 FUCK::EndTable();
             }

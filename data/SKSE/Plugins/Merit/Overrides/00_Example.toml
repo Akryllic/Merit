@@ -1,0 +1,30 @@
+# Merit drop-in TOML overrides example.
+# Merit loads all *.toml files under Data/SKSE/Plugins/Merit/Overrides/ (including subfolders)
+# in alphabetical path order on DataLoaded and whenever Reload Overrides is clicked in FLICK.
+# All lines below are commented out so this example file changes nothing at runtime.
+
+# [Plugins]
+# # Scale all quests, kills, books, and locations originating from a plugin (0.0 = blacklist):
+# "Missives.esp" = 0.4
+# "Vigilant.esm" = 1.25
+# "NoisyStartupUtility.esp" = 0.0
+
+# [Actors]
+# # Use "Plugin.esp|0xHEX" (universal) or an EditorID when po3_Tweaks FormCaching is installed.
+# # Values accept a flat BaseXP number or { BaseXP = 350.0, Mult = 1.25 }:
+# "Skyrim.esm|0x00023A92" = 400.0
+# "Dragonborn.esm|0x01FB99" = { BaseXP = 500.0, Mult = 1.2 }
+
+# [Races]
+# # [Races] and [Quests] support both "Plugin.esp|0xHEX" and native EditorIDs on every install:
+# "DragonPriestRace" = { BaseXP = 180.0, Mult = 1.1 }
+# "Skyrim.esm|0x000131F9" = 100.0
+
+# [Factions]
+# # Bare numbers in [Factions] act as a multiplier across active members of that faction:
+# "Skyrim.esm|0x0002BF9A" = 1.15
+
+# [Quests]
+# # Override base completion XP or multiplier for individual quests (0.0 = mute quest):
+# "MQ101" = 120.0
+# "Skyrim.esm|0x000954E8" = { BaseXP = 30.0, Mult = 0.5 }

@@ -13,6 +13,15 @@ namespace CallSite
         return a_site + 5 + static_cast<std::intptr_t>(rel);
     }
 
+    [[nodiscard]] inline std::uintptr_t BranchDestination(std::uintptr_t a_site)
+    {
+        if (*reinterpret_cast<const std::uint8_t*>(a_site) != 0xE9) return 0;
+
+        std::int32_t rel{};
+        std::memcpy(&rel, reinterpret_cast<const void*>(a_site + 1), sizeof(rel));
+        return a_site + 5 + static_cast<std::intptr_t>(rel);
+    }
+
     [[nodiscard]] inline bool BytesMatch(std::uintptr_t a_address, std::initializer_list<std::uint8_t> a_expected)
     {
         const auto* actual = reinterpret_cast<const std::uint8_t*>(a_address);

@@ -51,3 +51,102 @@ Slope = 40.0
 Level = 41
 Base = 1550.0
 Slope = 65.0
+
+[Quests]
+Enabled = true
+ObjectivesEnabled = true
+RequireDisplayedObjective = true
+HonorNoStatsTrackingFlag = true
+FilterUnnamedOrEmpty = true
+NewGameGraceSeconds = 12.0
+PostLoadGraceSeconds = 4.0
+RadiantQuestMult = 0.35
+MainQuestXP = 150.0
+MagesGuildXP = 100.0
+ThievesGuildXP = 100.0
+DarkBrotherhoodXP = 100.0
+CompanionsXP = 100.0
+CivilWarXP = 110.0
+DawnguardXP = 120.0
+DragonbornXP = 120.0
+DaedricQuestXP = 125.0
+SideQuestXP = 90.0
+MiscQuestXP = 30.0
+NoneTypeQuestXP = 0.0
+ObjectiveXP = 15.0
+MiscObjectiveXP = 20.0
+
+[Exploration]
+DiscoveryEnabled = true
+ClearingEnabled = true
+RepeatClearMult = 0.2
+
+[Exploration.Discovery]
+City = 35.0
+Town = 25.0
+Settlement = 18.0
+Cave = 16.0
+Camp = 12.0
+Fort = 20.0
+NordicRuin = 20.0
+DwemerRuin = 25.0
+DragonLair = 30.0
+Doomstone = 25.0
+Shrine = 25.0
+OrcStronghold = 20.0
+GiantCamp = 18.0
+Grove = 15.0
+Landmark = 15.0
+Default = 12.0
+
+[Exploration.Clearing]
+Cave = 75.0
+Camp = 55.0
+Fort = 85.0
+NordicRuin = 95.0
+DwemerRuin = 120.0
+DragonLair = 110.0
+Shrine = 90.0
+OrcStronghold = 80.0
+GiantCamp = 80.0
+Default = 75.0
+
+[Books]
+Enabled = true
+MinValue = 35
+BaseXP = 5.0
+ValueSqrtMult = 0.65
+MaxXP = 28.0
+ExcludeNotesAndRecipes = true
+ExcludeSkillBooks = true
+ExcludeSpellTomes = true
+
+[Kills]
+Enabled = true
+HostileOnly = true
+DamageThreshold = 0.25
+CountMinionDamage = true
+CountFollowerDamage = false
+KillSummonedOrReanimatedXP = false
+EnvironmentalTagWindow = 10.0
+LevelFactor = 0.85
+MinLevelMult = 0.15
+MaxLevelMult = 1.75
+BossMult = 1.75
+UniqueMult = 1.35
+PartySplitEnabled = true
+PartyEngageRadius = 3000.0
+PerFollowerPenalty = 0.25
+MinPartyMult = 0.35
+
+[Kills.BaseXP]
+Dragon = 200.0
+DragonPriest = 160.0
+Giant = 90.0
+Daedra = 45.0
+DwarvenAutomaton = 40.0
+Vampire = 35.0
+Humanoid = 20.0
+Undead = 18.0
+Beast = 16.0
+Critter = 1.0

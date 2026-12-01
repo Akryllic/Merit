@@ -4,6 +4,7 @@
 #include "CallSite.h"
 #include "Curve.h"
 #include "Settings.h"
+#include "Sources.h"
 #include "XPManager.h"
 
 namespace Hooks
@@ -28,7 +29,7 @@ namespace Hooks
             return g_baseFXPPerSkillRank * a_cfg.skillXPWeight * a_cfg.globalXPMult;
         }
 
-        // Main::Update drains cross-thread XP requests and ticks the HUD coalescer on the main thread (Ghidra 1.6.1170 @ 0x140646ac6).
+        // Main::Update ticks the startup grace clock, drains cross-thread XP requests, and flushes coalesced HUD bursts (Ghidra 1.6.1170 @ 0x140646ac6).
         struct MainUpdateHook
         {
             using Func = void();
@@ -37,6 +38,7 @@ namespace Hooks
             static void Thunk()
             {
                 orig();
+                Sources::TickGraceClock();
                 XPManager::Update();
             }
         };
@@ -131,6 +133,7 @@ namespace Hooks
                     a_skills->data->levelThreshold = Curve::GetThreshold(level);
                 }
                 SyncSkillXPGMST();
+                XPManager::RefreshSnapshot();
             }
         };
 
@@ -150,6 +153,7 @@ namespace Hooks
                     a_skills->data->levelThreshold = Curve::GetThreshold(level);
                 }
                 SyncSkillXPGMST();
+                XPManager::RefreshSnapshot();
             }
         };
 
@@ -166,6 +170,7 @@ namespace Hooks
                     skills->data->levelThreshold = Curve::GetThreshold(a_player->GetLevel());
                 }
                 SyncSkillXPGMST();
+                XPManager::RefreshSnapshot();
             }
         };
 
@@ -190,6 +195,60 @@ namespace Hooks
                     }
                 }
                 return vanillaReady;
+            }
+        };
+
+        // LocationCleared::Event is an empty struct, so wrapping BGSLocation::CheckCleared captures the BGSLocation* and pre-clear everCleared flag (Ghidra 1.6.1170 decomp @ 0x1402951f0).
+        template <std::size_t Index>
+        struct CheckClearedHook
+        {
+            using Func = bool(RE::BGSLocation*, std::uint32_t, bool);
+            static inline REL::Relocation<Func> orig;
+
+            static bool CallOrig(RE::BGSLocation* a_loc, std::uint32_t a_arg2, bool a_arg3)
+            {
+                return orig(a_loc, a_arg2, a_arg3);
+            }
+
+            static bool Thunk(RE::BGSLocation* a_loc, std::uint32_t a_arg2, bool a_arg3)
+            {
+                return Sources::WrapCheckCleared(a_loc, a_arg2, a_arg3, &CallOrig);
+            }
+        };
+
+        // BGSLocation::SetCleared sets cleared and everCleared directly without firing LocationCleared::Event (Ghidra 1.6.1170 decomp @ 0x140294470).
+        template <std::size_t Index>
+        struct SetClearedHook
+        {
+            using Func = void(RE::BGSLocation*, bool);
+            static inline REL::Relocation<Func> orig;
+
+            static void CallOrig(RE::BGSLocation* a_loc, bool a_cleared)
+            {
+                orig(a_loc, a_cleared);
+            }
+
+            static void Thunk(RE::BGSLocation* a_loc, bool a_cleared)
+            {
+                Sources::WrapSetCleared(a_loc, a_cleared, &CallOrig);
+            }
+        };
+
+        // Every health damage source funnels through Actor::DoDamage with the raw un-rewritten attacker in arg5 (Ghidra 1.6.1170 decomp @ 0x140666e71).
+        struct DoDamageModAVHook
+        {
+            using Func = void(RE::Actor*, RE::ACTOR_VALUE_MODIFIER, RE::ActorValue, float, RE::Actor*);
+            static inline REL::Relocation<Func> orig;
+
+            static void Thunk(
+                RE::Actor* a_victim,
+                RE::ACTOR_VALUE_MODIFIER a_mod,
+                RE::ActorValue a_av,
+                float a_delta,
+                RE::Actor* a_source)
+            {
+                Sources::OnActorHealthDamage(a_victim, a_mod, a_av, a_delta, a_source);
+                orig(a_victim, a_mod, a_av, a_delta, a_source);
             }
         };
 
@@ -235,15 +294,17 @@ namespace Hooks
         const std::uintptr_t playerPtr = PlayerSingletonAddress();
 
         std::size_t installed = 0;
-        constexpr std::size_t kExpectedTotal = 23;
+        constexpr std::size_t kExpectedTotal = 30;
 
         // 1. Main::Update (1.5.97 +0x743, 1.6.1170 +0xC26, 1.7.104 +0xC38; Ghidra 1.5.97 @ 0x1405b3733, 1.6.1170 @ 0x140646ac6, 1.7.104 @ 0x1406594a8).
         {
             const std::ptrdiff_t off = !isAE ? 0x743 : (is1799 ? 0xC38 : 0xC26);
             const std::uintptr_t site = REL::Relocation<std::uintptr_t>{ RELOCATION_ID(35565, 36564), off }.address();
-            const std::uintptr_t prevCallee = REL::Relocation<std::uintptr_t>{ RELOCATION_ID(21438, 21923) }.address();
+            const std::uintptr_t prevCallee = REL::Relocation<std::uintptr_t>{ RELOCATION_ID(21438, 21873) }.address();
+            const std::uintptr_t prevAltCallee = REL::Relocation<std::uintptr_t>{ RELOCATION_ID(21438, 21923) }.address();
             const std::uintptr_t nextCallee = REL::Relocation<std::uintptr_t>{ RELOCATION_ID(76765, 78641) }.address();
             const bool anchored = CallSite::Destination(site - 5) == prevCallee ||
+                                  CallSite::Destination(site - 5) == prevAltCallee ||
                                   CallSite::Destination(site + 5) == nextCallee;
             if (InstallCall5<MainUpdateHook>("Main::Update", RELOCATION_ID(35565, 36564), off, RELOCATION_ID(21400, 21873), anchored)) {
                 ++installed;
@@ -490,6 +551,126 @@ namespace Hooks
                     0x48,
                     callee,
                     CallSite::BytesMatch(s4 - 3, { 0x48, 0x8B, 0xCB }) && CallSite::BytesMatch(s4 + 5, { 0x84, 0xC0, 0x75, 0xE2 }))) {
+                ++installed;
+            }
+        }
+
+        // 7. BGSLocation::CheckCleared callers (3 E8 sites; Ghidra 1.5.97 @ 0x140604c72, 1.6.1170 @ 0x1406984b8, 1.7.104 @ 0x1406ab038).
+        {
+            const auto callee = RELOCATION_ID(17965, 18369);
+
+            const std::ptrdiff_t o0 = !isAE ? 0x1142 : 0x11E8;
+            const std::uintptr_t s0 = REL::Relocation<std::uintptr_t>{ RELOCATION_ID(36872, 37896), o0 }.address();
+            const bool a0 = !isAE ?
+                                (CallSite::BytesMatch(s0 - 12, { 0x41, 0xB0, 0x01, 0x33, 0xD2, 0x49, 0x8B, 0x8F, 0x38, 0x01, 0x00, 0x00 }) &&
+                                 CallSite::BytesMatch(s0 + 5, { 0x41, 0x8B, 0x87, 0xFC, 0x01, 0x00, 0x00 })) :
+                                (CallSite::BytesMatch(s0 - 12, { 0x41, 0xB0, 0x01, 0x33, 0xD2, 0x49, 0x8B, 0x8F, 0x40, 0x01, 0x00, 0x00 }) &&
+                                 CallSite::BytesMatch(s0 + 5, { 0x41, 0x8B, 0x87, 0x04, 0x02, 0x00, 0x00 }));
+            if (InstallCall5<CheckClearedHook<0>>(
+                    "Actor::KillImpl->CheckCleared",
+                    RELOCATION_ID(36872, 37896),
+                    o0,
+                    callee,
+                    a0)) {
+                ++installed;
+            }
+
+            const std::uintptr_t s1 = REL::Relocation<std::uintptr_t>{ RELOCATION_ID(24526, 25055), 0x3F }.address();
+            const bool a1 = CallSite::BytesMatch(s1 - 8, { 0x8B, 0xD0, 0x45, 0x33, 0xC0, 0x48, 0x8B, 0xCB }) &&
+                            CallSite::BytesMatch(s1 + 5, { 0x84, 0xC0 });
+            if (InstallCall5<CheckClearedHook<1>>(
+                    "StoryManagerCheck1->CheckCleared",
+                    RELOCATION_ID(24526, 25055),
+                    0x3F,
+                    callee,
+                    a1)) {
+                ++installed;
+            }
+
+            const std::ptrdiff_t o2 = !isAE ? 0x71 : 0xAE;
+            const std::uintptr_t s2 = REL::Relocation<std::uintptr_t>{ RELOCATION_ID(24647, 25118), o2 }.address();
+            const bool a2 = !isAE ?
+                                (CallSite::BytesMatch(s2 - 8, { 0x8B, 0xD0, 0x45, 0x33, 0xC0, 0x48, 0x8B, 0xCF }) &&
+                                 CallSite::BytesMatch(s2 + 5, { 0x84, 0xC0, 0x0F, 0x85 })) :
+                                (CallSite::BytesMatch(s2 - 8, { 0x8B, 0xD0, 0x45, 0x33, 0xC0, 0x48, 0x8B, 0xCE }) &&
+                                 CallSite::BytesMatch(s2 + 5, { 0x84, 0xC0, 0x74, 0x04 }));
+            if (InstallCall5<CheckClearedHook<2>>(
+                    "StoryManagerCheck2->CheckCleared",
+                    RELOCATION_ID(24647, 25118),
+                    o2,
+                    callee,
+                    a2)) {
+                ++installed;
+            }
+        }
+
+        // 8. BGSLocation::SetCleared callers (2 E8 sites + 1 Papyrus tail-jump; Ghidra 1.6.1170 @ 0x1403609be, 0x140360af1, 0x140a00957).
+        {
+            const auto callee = RELOCATION_ID(17953, 18357);
+            const std::uintptr_t expectedAddr = REL::Relocation<std::uintptr_t>{ callee }.address();
+
+            const std::uintptr_t s0 = REL::Relocation<std::uintptr_t>{ RELOCATION_ID(22118, 22601), 0x5E }.address();
+            const bool a0 = CallSite::BytesMatch(s0 - 8, { 0x48, 0x8B, 0x4C, 0x24, 0x58, 0x0F, 0x95, 0xC2 }) &&
+                            CallSite::BytesMatch(s0 + 5, { 0xB0, 0x01, 0x48, 0x83, 0xC4, 0x68, 0xC3 });
+            if (InstallCall5<SetClearedHook<0>>(
+                    "SetLocationCleared->SetCleared",
+                    RELOCATION_ID(22118, 22601),
+                    0x5E,
+                    callee,
+                    a0)) {
+                ++installed;
+            }
+
+            const std::uintptr_t s1 = REL::Relocation<std::uintptr_t>{ RELOCATION_ID(22120, 22603), 0x91 }.address();
+            const bool a1 = CallSite::BytesMatch(s1 - 6, { 0x48, 0x8B, 0xC8, 0x0F, 0x95, 0xC2 }) &&
+                            CallSite::BytesMatch(s1 + 5, { 0xB0, 0x01, 0x48, 0x83, 0xC4, 0x68, 0xC3 });
+            if (InstallCall5<SetClearedHook<1>>(
+                    "SetLocationAliasCleared->SetCleared",
+                    RELOCATION_ID(22120, 22603),
+                    0x91,
+                    callee,
+                    a1)) {
+                ++installed;
+            }
+
+            const std::uintptr_t s2 = REL::Relocation<std::uintptr_t>{ RELOCATION_ID(54580, 55241), 0x7 }.address();
+            const std::uintptr_t dest2 = CallSite::BranchDestination(s2);
+            const bool a2 = CallSite::BytesMatch(s2 - 7, { 0x41, 0x0F, 0xB6, 0xD1, 0x49, 0x8B, 0xC8 });
+            if (CallSite::Hookable(dest2, expectedAddr, a2)) {
+                auto& trampoline = SKSE::GetTrampoline();
+                // Displaces the 5-byte tail JMP to BGSLocation::SetCleared, patchsite 55241+0x7/5, 1.5.97:54580+0x7/5.
+                SetClearedHook<2>::orig = trampoline.write_branch<5>(s2, &SetClearedHook<2>::Thunk);
+                logger::info(
+                    "Installed papyrus::Location::SetCleared->SetCleared at 0x{:X} -> orig 0x{:X} (expected 0x{:X}).",
+                    s2,
+                    SetClearedHook<2>::orig.address(),
+                    expectedAddr);
+                ++installed;
+            } else {
+                logger::error(
+                    "Hook check failed for papyrus::Location::SetCleared at 0x{:X}: dest=0x{:X}, expected=0x{:X}, anchored={}.",
+                    s2,
+                    dest2,
+                    expectedAddr,
+                    a2);
+            }
+        }
+
+        // 9. Actor::DoDamage->ModActorValue (1.5.97 +0x11D, 1.6.1170/1.7.104 +0x151; Ghidra 1.5.97 @ 0x1405d641d, 1.6.1170 @ 0x140666e71, 1.7.104 @ 0x140679911).
+        {
+            const std::ptrdiff_t off = !isAE ? 0x11D : 0x151;
+            const std::uintptr_t site = REL::Relocation<std::uintptr_t>{ RELOCATION_ID(36345, 37335), off }.address();
+            const std::uintptr_t nextCallee = REL::Relocation<std::uintptr_t>{ RELOCATION_ID(38079, 39033) }.address();
+            const bool anchored = CallSite::BytesMatch(
+                                      site - 15,
+                                      { 0x0F, 0x28, 0xDE, 0x48, 0x89, 0x7C, 0x24, 0x20, 0x48, 0x8B, 0xCB, 0x44, 0x8D, 0x42, 0x16 }) &&
+                                  CallSite::Destination(site + 5) == nextCallee;
+            if (InstallCall5<DoDamageModAVHook>(
+                    "Actor::DoDamage->ModActorValue",
+                    RELOCATION_ID(36345, 37335),
+                    off,
+                    RELOCATION_ID(37523, 38468),
+                    anchored)) {
                 ++installed;
             }
         }

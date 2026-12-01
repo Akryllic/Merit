@@ -2,6 +2,7 @@
 #include "Settings.h"
 
 #include <cctype>
+#include <charconv>
 #include <toml++/toml.h>
 
 namespace Settings
@@ -18,6 +19,15 @@ namespace Settings
             std::size_t e = a_sv.size();
             while (e > b && std::isspace(static_cast<unsigned char>(a_sv[e - 1]))) --e;
             return std::string(a_sv.substr(b, e - b));
+        }
+
+        [[nodiscard]] std::string UnquoteKey(std::string_view a_sv)
+        {
+            const std::string t = Trim(a_sv);
+            if (t.size() >= 2 && ((t.front() == '"' && t.back() == '"') || (t.front() == '\'' && t.back() == '\''))) {
+                return t.substr(1, t.size() - 2);
+            }
+            return t;
         }
 
         [[nodiscard]] bool EqualsIgnoreCase(std::string_view a_lhs, std::string_view a_rhs) noexcept
@@ -54,33 +64,26 @@ namespace Settings
             return out;
         }
 
+        void ClampFloat(float& a_val, float a_default, float a_min, float a_max) noexcept
+        {
+            if (!std::isfinite(a_val)) a_val = a_default;
+            a_val = std::clamp(a_val, a_min, a_max);
+        }
+
         void SanitizeConfig(Config& a_cfg)
         {
-            if (!std::isfinite(a_cfg.globalXPMult)) a_cfg.globalXPMult = 1.0f;
-            a_cfg.globalXPMult = std::clamp(a_cfg.globalXPMult, 0.0f, 10.0f);
-
-            if (!std::isfinite(a_cfg.coalesceWindow)) a_cfg.coalesceWindow = 1.0f;
-            a_cfg.coalesceWindow = std::clamp(a_cfg.coalesceWindow, 0.0f, 10.0f);
-
-            if (!std::isfinite(a_cfg.skillXPWeight)) a_cfg.skillXPWeight = 0.0f;
-            a_cfg.skillXPWeight = std::clamp(a_cfg.skillXPWeight, 0.0f, 1.0f);
+            ClampFloat(a_cfg.globalXPMult, 1.0f, 0.0f, 10.0f);
+            ClampFloat(a_cfg.coalesceWindow, 1.0f, 0.0f, 10.0f);
+            ClampFloat(a_cfg.skillXPWeight, 0.0f, 0.0f, 1.0f);
 
             for (auto& w : a_cfg.perSkillWeights) {
-                if (!std::isfinite(w)) w = 1.0f;
-                w = std::clamp(w, 0.0f, 5.0f);
+                ClampFloat(w, 1.0f, 0.0f, 5.0f);
             }
 
-            if (!std::isfinite(a_cfg.formulaBase)) a_cfg.formulaBase = 75.0f;
-            a_cfg.formulaBase = std::clamp(a_cfg.formulaBase, 0.0f, 100000.0f);
-
-            if (!std::isfinite(a_cfg.formulaLinear)) a_cfg.formulaLinear = 25.0f;
-            a_cfg.formulaLinear = std::clamp(a_cfg.formulaLinear, 0.0f, 10000.0f);
-
-            if (!std::isfinite(a_cfg.formulaQuadratic)) a_cfg.formulaQuadratic = 0.0f;
-            a_cfg.formulaQuadratic = std::clamp(a_cfg.formulaQuadratic, 0.0f, 1000.0f);
-
-            if (!std::isfinite(a_cfg.formulaExponent)) a_cfg.formulaExponent = 2.0f;
-            a_cfg.formulaExponent = std::clamp(a_cfg.formulaExponent, 0.5f, 4.0f);
+            ClampFloat(a_cfg.formulaBase, 75.0f, 0.0f, 100000.0f);
+            ClampFloat(a_cfg.formulaLinear, 25.0f, 0.0f, 10000.0f);
+            ClampFloat(a_cfg.formulaQuadratic, 0.0f, 0.0f, 1000.0f);
+            ClampFloat(a_cfg.formulaExponent, 2.0f, 0.5f, 4.0f);
 
             a_cfg.maxPlayerLevel = std::clamp(a_cfg.maxPlayerLevel, 0, 9999);
 
@@ -89,14 +92,105 @@ namespace Settings
             }
             for (auto& bp : a_cfg.breakpoints) {
                 bp.level = std::clamp(bp.level, 1, 9999);
-                if (!std::isfinite(bp.base)) bp.base = 75.0f;
-                bp.base = std::clamp(bp.base, 1.0f, 1000000.0f);
-                if (!std::isfinite(bp.slope)) bp.slope = 25.0f;
-                bp.slope = std::clamp(bp.slope, 0.0f, 100000.0f);
+                ClampFloat(bp.base, 75.0f, 1.0f, 1000000.0f);
+                ClampFloat(bp.slope, 25.0f, 0.0f, 100000.0f);
             }
             std::sort(a_cfg.breakpoints.begin(), a_cfg.breakpoints.end(), [](const Breakpoint& a, const Breakpoint& b) {
                 return a.level < b.level;
             });
+
+            auto& q = a_cfg.quests;
+            ClampFloat(q.newGameGraceSeconds, 10.0f, 0.0f, 300.0f);
+            ClampFloat(q.postLoadGraceSeconds, 3.0f, 0.0f, 120.0f);
+            ClampFloat(q.radiantQuestMult, 0.50f, 0.0f, 5.0f);
+            ClampFloat(q.mainQuestXP, 150.0f, 0.0f, 10000.0f);
+            ClampFloat(q.magesGuildXP, 100.0f, 0.0f, 10000.0f);
+            ClampFloat(q.thievesGuildXP, 100.0f, 0.0f, 10000.0f);
+            ClampFloat(q.darkBrotherhoodXP, 100.0f, 0.0f, 10000.0f);
+            ClampFloat(q.companionsXP, 100.0f, 0.0f, 10000.0f);
+            ClampFloat(q.civilWarXP, 110.0f, 0.0f, 10000.0f);
+            ClampFloat(q.dawnguardXP, 120.0f, 0.0f, 10000.0f);
+            ClampFloat(q.dragonbornXP, 120.0f, 0.0f, 10000.0f);
+            ClampFloat(q.daedricQuestXP, 125.0f, 0.0f, 10000.0f);
+            ClampFloat(q.sideQuestXP, 90.0f, 0.0f, 10000.0f);
+            ClampFloat(q.miscQuestXP, 35.0f, 0.0f, 10000.0f);
+            ClampFloat(q.noneTypeQuestXP, 0.0f, 0.0f, 10000.0f);
+            ClampFloat(q.objectiveXP, 20.0f, 0.0f, 5000.0f);
+            ClampFloat(q.miscObjectiveXP, 25.0f, 0.0f, 5000.0f);
+            for (auto& ct : q.customTypes) {
+                ct.typeID = std::clamp(ct.typeID, 12, 255);
+                ClampFloat(ct.xp, 75.0f, 0.0f, 10000.0f);
+            }
+            std::sort(q.customTypes.begin(), q.customTypes.end(), [](const CustomQuestTypeRule& a, const CustomQuestTypeRule& b) {
+                return a.typeID < b.typeID;
+            });
+            q.customTypes.erase(
+                std::unique(q.customTypes.begin(), q.customTypes.end(), [](const CustomQuestTypeRule& a, const CustomQuestTypeRule& b) {
+                    return a.typeID == b.typeID;
+                }),
+                q.customTypes.end());
+
+            auto& ex = a_cfg.exploration;
+            ClampFloat(ex.repeatClearMult, 0.30f, 0.0f, 2.0f);
+            ClampFloat(ex.discovery.cityXP, 40.0f, 0.0f, 5000.0f);
+            ClampFloat(ex.discovery.townXP, 30.0f, 0.0f, 5000.0f);
+            ClampFloat(ex.discovery.settlementXP, 22.0f, 0.0f, 5000.0f);
+            ClampFloat(ex.discovery.caveXP, 20.0f, 0.0f, 5000.0f);
+            ClampFloat(ex.discovery.campXP, 15.0f, 0.0f, 5000.0f);
+            ClampFloat(ex.discovery.fortXP, 25.0f, 0.0f, 5000.0f);
+            ClampFloat(ex.discovery.nordicRuinXP, 25.0f, 0.0f, 5000.0f);
+            ClampFloat(ex.discovery.dwemerRuinXP, 30.0f, 0.0f, 5000.0f);
+            ClampFloat(ex.discovery.dragonLairXP, 35.0f, 0.0f, 5000.0f);
+            ClampFloat(ex.discovery.doomstoneXP, 30.0f, 0.0f, 5000.0f);
+            ClampFloat(ex.discovery.shrineXP, 30.0f, 0.0f, 5000.0f);
+            ClampFloat(ex.discovery.orcStrongholdXP, 25.0f, 0.0f, 5000.0f);
+            ClampFloat(ex.discovery.giantCampXP, 22.0f, 0.0f, 5000.0f);
+            ClampFloat(ex.discovery.groveXP, 18.0f, 0.0f, 5000.0f);
+            ClampFloat(ex.discovery.landmarkXP, 18.0f, 0.0f, 5000.0f);
+            ClampFloat(ex.discovery.defaultXP, 15.0f, 0.0f, 5000.0f);
+
+            ClampFloat(ex.clearing.caveXP, 75.0f, 0.0f, 10000.0f);
+            ClampFloat(ex.clearing.campXP, 55.0f, 0.0f, 10000.0f);
+            ClampFloat(ex.clearing.fortXP, 85.0f, 0.0f, 10000.0f);
+            ClampFloat(ex.clearing.nordicRuinXP, 95.0f, 0.0f, 10000.0f);
+            ClampFloat(ex.clearing.dwemerRuinXP, 120.0f, 0.0f, 10000.0f);
+            ClampFloat(ex.clearing.dragonLairXP, 110.0f, 0.0f, 10000.0f);
+            ClampFloat(ex.clearing.shrineXP, 90.0f, 0.0f, 10000.0f);
+            ClampFloat(ex.clearing.orcStrongholdXP, 80.0f, 0.0f, 10000.0f);
+            ClampFloat(ex.clearing.giantCampXP, 80.0f, 0.0f, 10000.0f);
+            ClampFloat(ex.clearing.defaultXP, 75.0f, 0.0f, 10000.0f);
+
+            auto& bk = a_cfg.books;
+            bk.minValue = std::clamp(bk.minValue, 0, 100000);
+            ClampFloat(bk.baseXP, 6.0f, 0.0f, 1000.0f);
+            ClampFloat(bk.valueSqrtMult, 0.80f, 0.0f, 50.0f);
+            ClampFloat(bk.maxXP, 35.0f, 0.0f, 5000.0f);
+
+            auto& kl = a_cfg.kills;
+            ClampFloat(kl.damageThreshold, 0.20f, 0.0f, 1.0f);
+            ClampFloat(kl.environmentalTagWindow, 10.0f, 0.0f, 120.0f);
+            ClampFloat(kl.levelFactor, 0.75f, 0.0f, 3.0f);
+            ClampFloat(kl.minLevelMult, 0.25f, 0.0f, 5.0f);
+            ClampFloat(kl.maxLevelMult, 2.00f, 0.1f, 10.0f);
+            if (kl.maxLevelMult < kl.minLevelMult) {
+                kl.maxLevelMult = kl.minLevelMult;
+            }
+            ClampFloat(kl.bossMult, 1.75f, 0.1f, 10.0f);
+            ClampFloat(kl.uniqueMult, 1.35f, 0.1f, 10.0f);
+            ClampFloat(kl.partyEngageRadius, 3000.0f, 250.0f, 20000.0f);
+            ClampFloat(kl.perFollowerPenalty, 0.20f, 0.0f, 0.90f);
+            ClampFloat(kl.minPartyMult, 0.40f, 0.05f, 1.0f);
+
+            ClampFloat(kl.baseXP.dragon, 200.0f, 0.0f, 10000.0f);
+            ClampFloat(kl.baseXP.dragonPriest, 160.0f, 0.0f, 10000.0f);
+            ClampFloat(kl.baseXP.giant, 90.0f, 0.0f, 10000.0f);
+            ClampFloat(kl.baseXP.daedra, 45.0f, 0.0f, 10000.0f);
+            ClampFloat(kl.baseXP.dwarvenAutomaton, 40.0f, 0.0f, 10000.0f);
+            ClampFloat(kl.baseXP.vampire, 35.0f, 0.0f, 10000.0f);
+            ClampFloat(kl.baseXP.humanoid, 22.0f, 0.0f, 10000.0f);
+            ClampFloat(kl.baseXP.undead, 20.0f, 0.0f, 10000.0f);
+            ClampFloat(kl.baseXP.beast, 18.0f, 0.0f, 10000.0f);
+            ClampFloat(kl.baseXP.critter, 2.0f, 0.0f, 10000.0f);
         }
 
         void ApplyTableToConfig(const toml::table& a_tbl, Config& a_cfg)
@@ -144,6 +238,131 @@ namespace Settings
                     if (!parsed.empty()) {
                         a_cfg.breakpoints = std::move(parsed);
                     }
+                }
+            }
+
+            if (const auto* q = a_tbl["Quests"].as_table()) {
+                auto& dst = a_cfg.quests;
+                if (auto v = (*q)["Enabled"].value<bool>()) dst.enabled = *v;
+                if (auto v = (*q)["ObjectivesEnabled"].value<bool>()) dst.objectivesEnabled = *v;
+                if (auto v = (*q)["RequireDisplayedObjective"].value<bool>()) dst.requireDisplayedObjective = *v;
+                if (auto v = (*q)["HonorNoStatsTrackingFlag"].value<bool>()) dst.honorNoStatsTrackingFlag = *v;
+                if (auto v = (*q)["FilterUnnamedOrEmpty"].value<bool>()) dst.filterUnnamedOrEmpty = *v;
+                if (auto v = (*q)["NewGameGraceSeconds"].value<double>()) dst.newGameGraceSeconds = static_cast<float>(*v);
+                if (auto v = (*q)["PostLoadGraceSeconds"].value<double>()) dst.postLoadGraceSeconds = static_cast<float>(*v);
+                if (auto v = (*q)["RadiantQuestMult"].value<double>()) dst.radiantQuestMult = static_cast<float>(*v);
+
+                if (auto v = (*q)["MainQuestXP"].value<double>()) dst.mainQuestXP = static_cast<float>(*v);
+                if (auto v = (*q)["MagesGuildXP"].value<double>()) dst.magesGuildXP = static_cast<float>(*v);
+                if (auto v = (*q)["ThievesGuildXP"].value<double>()) dst.thievesGuildXP = static_cast<float>(*v);
+                if (auto v = (*q)["DarkBrotherhoodXP"].value<double>()) dst.darkBrotherhoodXP = static_cast<float>(*v);
+                if (auto v = (*q)["CompanionsXP"].value<double>()) dst.companionsXP = static_cast<float>(*v);
+                if (auto v = (*q)["CivilWarXP"].value<double>()) dst.civilWarXP = static_cast<float>(*v);
+                if (auto v = (*q)["DawnguardXP"].value<double>()) dst.dawnguardXP = static_cast<float>(*v);
+                if (auto v = (*q)["DragonbornXP"].value<double>()) dst.dragonbornXP = static_cast<float>(*v);
+                if (auto v = (*q)["DaedricQuestXP"].value<double>()) dst.daedricQuestXP = static_cast<float>(*v);
+                if (auto v = (*q)["SideQuestXP"].value<double>()) dst.sideQuestXP = static_cast<float>(*v);
+                if (auto v = (*q)["MiscQuestXP"].value<double>()) dst.miscQuestXP = static_cast<float>(*v);
+                if (auto v = (*q)["NoneTypeQuestXP"].value<double>()) dst.noneTypeQuestXP = static_cast<float>(*v);
+                if (auto v = (*q)["ObjectiveXP"].value<double>()) dst.objectiveXP = static_cast<float>(*v);
+                if (auto v = (*q)["MiscObjectiveXP"].value<double>()) dst.miscObjectiveXP = static_cast<float>(*v);
+
+                if (const auto* ct = (*q)["CustomTypes"].as_table()) {
+                    dst.customTypes.clear();
+                    for (const auto& [k, node] : *ct) {
+                        const auto keySv = k.str();
+                        int parsedID = 0;
+                        const auto [ptr, ec] = std::from_chars(keySv.data(), keySv.data() + keySv.size(), parsedID);
+                        if (ec == std::errc{} && ptr == keySv.data() + keySv.size()) {
+                            if (auto xpVal = node.value<double>()) {
+                                dst.customTypes.push_back({ parsedID, static_cast<float>(*xpVal) });
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (const auto* ex = a_tbl["Exploration"].as_table()) {
+                auto& dst = a_cfg.exploration;
+                if (auto v = (*ex)["DiscoveryEnabled"].value<bool>()) dst.discoveryEnabled = *v;
+                if (auto v = (*ex)["ClearingEnabled"].value<bool>()) dst.clearingEnabled = *v;
+                if (auto v = (*ex)["RepeatClearMult"].value<double>()) dst.repeatClearMult = static_cast<float>(*v);
+
+                if (const auto* d = (*ex)["Discovery"].as_table()) {
+                    if (auto v = (*d)["City"].value<double>()) dst.discovery.cityXP = static_cast<float>(*v);
+                    if (auto v = (*d)["Town"].value<double>()) dst.discovery.townXP = static_cast<float>(*v);
+                    if (auto v = (*d)["Settlement"].value<double>()) dst.discovery.settlementXP = static_cast<float>(*v);
+                    if (auto v = (*d)["Cave"].value<double>()) dst.discovery.caveXP = static_cast<float>(*v);
+                    if (auto v = (*d)["Camp"].value<double>()) dst.discovery.campXP = static_cast<float>(*v);
+                    if (auto v = (*d)["Fort"].value<double>()) dst.discovery.fortXP = static_cast<float>(*v);
+                    if (auto v = (*d)["NordicRuin"].value<double>()) dst.discovery.nordicRuinXP = static_cast<float>(*v);
+                    if (auto v = (*d)["DwemerRuin"].value<double>()) dst.discovery.dwemerRuinXP = static_cast<float>(*v);
+                    if (auto v = (*d)["DragonLair"].value<double>()) dst.discovery.dragonLairXP = static_cast<float>(*v);
+                    if (auto v = (*d)["Doomstone"].value<double>()) dst.discovery.doomstoneXP = static_cast<float>(*v);
+                    if (auto v = (*d)["Shrine"].value<double>()) dst.discovery.shrineXP = static_cast<float>(*v);
+                    if (auto v = (*d)["OrcStronghold"].value<double>()) dst.discovery.orcStrongholdXP = static_cast<float>(*v);
+                    if (auto v = (*d)["GiantCamp"].value<double>()) dst.discovery.giantCampXP = static_cast<float>(*v);
+                    if (auto v = (*d)["Grove"].value<double>()) dst.discovery.groveXP = static_cast<float>(*v);
+                    if (auto v = (*d)["Landmark"].value<double>()) dst.discovery.landmarkXP = static_cast<float>(*v);
+                    if (auto v = (*d)["Default"].value<double>()) dst.discovery.defaultXP = static_cast<float>(*v);
+                }
+
+                if (const auto* c = (*ex)["Clearing"].as_table()) {
+                    if (auto v = (*c)["Cave"].value<double>()) dst.clearing.caveXP = static_cast<float>(*v);
+                    if (auto v = (*c)["Camp"].value<double>()) dst.clearing.campXP = static_cast<float>(*v);
+                    if (auto v = (*c)["Fort"].value<double>()) dst.clearing.fortXP = static_cast<float>(*v);
+                    if (auto v = (*c)["NordicRuin"].value<double>()) dst.clearing.nordicRuinXP = static_cast<float>(*v);
+                    if (auto v = (*c)["DwemerRuin"].value<double>()) dst.clearing.dwemerRuinXP = static_cast<float>(*v);
+                    if (auto v = (*c)["DragonLair"].value<double>()) dst.clearing.dragonLairXP = static_cast<float>(*v);
+                    if (auto v = (*c)["Shrine"].value<double>()) dst.clearing.shrineXP = static_cast<float>(*v);
+                    if (auto v = (*c)["OrcStronghold"].value<double>()) dst.clearing.orcStrongholdXP = static_cast<float>(*v);
+                    if (auto v = (*c)["GiantCamp"].value<double>()) dst.clearing.giantCampXP = static_cast<float>(*v);
+                    if (auto v = (*c)["Default"].value<double>()) dst.clearing.defaultXP = static_cast<float>(*v);
+                }
+            }
+
+            if (const auto* bk = a_tbl["Books"].as_table()) {
+                auto& dst = a_cfg.books;
+                if (auto v = (*bk)["Enabled"].value<bool>()) dst.enabled = *v;
+                if (auto v = (*bk)["MinValue"].value<std::int64_t>()) dst.minValue = static_cast<int>(*v);
+                if (auto v = (*bk)["BaseXP"].value<double>()) dst.baseXP = static_cast<float>(*v);
+                if (auto v = (*bk)["ValueSqrtMult"].value<double>()) dst.valueSqrtMult = static_cast<float>(*v);
+                if (auto v = (*bk)["MaxXP"].value<double>()) dst.maxXP = static_cast<float>(*v);
+                if (auto v = (*bk)["ExcludeNotesAndRecipes"].value<bool>()) dst.excludeNotesAndRecipes = *v;
+                if (auto v = (*bk)["ExcludeSkillBooks"].value<bool>()) dst.excludeSkillBooks = *v;
+                if (auto v = (*bk)["ExcludeSpellTomes"].value<bool>()) dst.excludeSpellTomes = *v;
+            }
+
+            if (const auto* kl = a_tbl["Kills"].as_table()) {
+                auto& dst = a_cfg.kills;
+                if (auto v = (*kl)["Enabled"].value<bool>()) dst.enabled = *v;
+                if (auto v = (*kl)["HostileOnly"].value<bool>()) dst.hostileOnly = *v;
+                if (auto v = (*kl)["DamageThreshold"].value<double>()) dst.damageThreshold = static_cast<float>(*v);
+                if (auto v = (*kl)["CountMinionDamage"].value<bool>()) dst.countMinionDamage = *v;
+                if (auto v = (*kl)["CountFollowerDamage"].value<bool>()) dst.countFollowerDamage = *v;
+                if (auto v = (*kl)["KillSummonedOrReanimatedXP"].value<bool>()) dst.killSummonedOrReanimatedXP = *v;
+                if (auto v = (*kl)["EnvironmentalTagWindow"].value<double>()) dst.environmentalTagWindow = static_cast<float>(*v);
+                if (auto v = (*kl)["LevelFactor"].value<double>()) dst.levelFactor = static_cast<float>(*v);
+                if (auto v = (*kl)["MinLevelMult"].value<double>()) dst.minLevelMult = static_cast<float>(*v);
+                if (auto v = (*kl)["MaxLevelMult"].value<double>()) dst.maxLevelMult = static_cast<float>(*v);
+                if (auto v = (*kl)["BossMult"].value<double>()) dst.bossMult = static_cast<float>(*v);
+                if (auto v = (*kl)["UniqueMult"].value<double>()) dst.uniqueMult = static_cast<float>(*v);
+                if (auto v = (*kl)["PartySplitEnabled"].value<bool>()) dst.partySplitEnabled = *v;
+                if (auto v = (*kl)["PartyEngageRadius"].value<double>()) dst.partyEngageRadius = static_cast<float>(*v);
+                if (auto v = (*kl)["PerFollowerPenalty"].value<double>()) dst.perFollowerPenalty = static_cast<float>(*v);
+                if (auto v = (*kl)["MinPartyMult"].value<double>()) dst.minPartyMult = static_cast<float>(*v);
+
+                if (const auto* bx = (*kl)["BaseXP"].as_table()) {
+                    if (auto v = (*bx)["Dragon"].value<double>()) dst.baseXP.dragon = static_cast<float>(*v);
+                    if (auto v = (*bx)["DragonPriest"].value<double>()) dst.baseXP.dragonPriest = static_cast<float>(*v);
+                    if (auto v = (*bx)["Giant"].value<double>()) dst.baseXP.giant = static_cast<float>(*v);
+                    if (auto v = (*bx)["Daedra"].value<double>()) dst.baseXP.daedra = static_cast<float>(*v);
+                    if (auto v = (*bx)["DwarvenAutomaton"].value<double>()) dst.baseXP.dwarvenAutomaton = static_cast<float>(*v);
+                    if (auto v = (*bx)["Vampire"].value<double>()) dst.baseXP.vampire = static_cast<float>(*v);
+                    if (auto v = (*bx)["Humanoid"].value<double>()) dst.baseXP.humanoid = static_cast<float>(*v);
+                    if (auto v = (*bx)["Undead"].value<double>()) dst.baseXP.undead = static_cast<float>(*v);
+                    if (auto v = (*bx)["Beast"].value<double>()) dst.baseXP.beast = static_cast<float>(*v);
+                    if (auto v = (*bx)["Critter"].value<double>()) dst.baseXP.critter = static_cast<float>(*v);
                 }
             }
 
@@ -202,6 +421,11 @@ namespace Settings
             return true;
         }
 
+        [[nodiscard]] const char* BoolStr(bool a_v) noexcept
+        {
+            return a_v ? "true" : "false";
+        }
+
         [[nodiscard]] std::optional<std::string> FormatKeyValue(std::string_view a_section, std::string_view a_key, const Config& a_cfg, bool a_includeActivePreset)
         {
             if (a_section == "General") {
@@ -224,7 +448,106 @@ namespace Settings
                 if (a_key == "Quadratic") return FormatFloat(a_cfg.formulaQuadratic);
                 if (a_key == "Exponent") return FormatFloat(a_cfg.formulaExponent);
                 if (a_key == "MaxPlayerLevel") return std::to_string(a_cfg.maxPlayerLevel);
-                if (a_key == "PreserveProgressOnCurveChange") return a_cfg.preserveProgressOnCurveChange ? "true" : "false";
+                if (a_key == "PreserveProgressOnCurveChange") return BoolStr(a_cfg.preserveProgressOnCurveChange);
+            } else if (a_section == "Quests") {
+                const auto& q = a_cfg.quests;
+                if (a_key == "Enabled") return BoolStr(q.enabled);
+                if (a_key == "ObjectivesEnabled") return BoolStr(q.objectivesEnabled);
+                if (a_key == "RequireDisplayedObjective") return BoolStr(q.requireDisplayedObjective);
+                if (a_key == "HonorNoStatsTrackingFlag") return BoolStr(q.honorNoStatsTrackingFlag);
+                if (a_key == "FilterUnnamedOrEmpty") return BoolStr(q.filterUnnamedOrEmpty);
+                if (a_key == "NewGameGraceSeconds") return FormatFloat(q.newGameGraceSeconds);
+                if (a_key == "PostLoadGraceSeconds") return FormatFloat(q.postLoadGraceSeconds);
+                if (a_key == "RadiantQuestMult") return FormatFloat(q.radiantQuestMult);
+                if (a_key == "MainQuestXP") return FormatFloat(q.mainQuestXP);
+                if (a_key == "MagesGuildXP") return FormatFloat(q.magesGuildXP);
+                if (a_key == "ThievesGuildXP") return FormatFloat(q.thievesGuildXP);
+                if (a_key == "DarkBrotherhoodXP") return FormatFloat(q.darkBrotherhoodXP);
+                if (a_key == "CompanionsXP") return FormatFloat(q.companionsXP);
+                if (a_key == "CivilWarXP") return FormatFloat(q.civilWarXP);
+                if (a_key == "DawnguardXP") return FormatFloat(q.dawnguardXP);
+                if (a_key == "DragonbornXP") return FormatFloat(q.dragonbornXP);
+                if (a_key == "DaedricQuestXP") return FormatFloat(q.daedricQuestXP);
+                if (a_key == "SideQuestXP") return FormatFloat(q.sideQuestXP);
+                if (a_key == "MiscQuestXP") return FormatFloat(q.miscQuestXP);
+                if (a_key == "NoneTypeQuestXP") return FormatFloat(q.noneTypeQuestXP);
+                if (a_key == "ObjectiveXP") return FormatFloat(q.objectiveXP);
+                if (a_key == "MiscObjectiveXP") return FormatFloat(q.miscObjectiveXP);
+            } else if (a_section == "Exploration") {
+                const auto& ex = a_cfg.exploration;
+                if (a_key == "DiscoveryEnabled") return BoolStr(ex.discoveryEnabled);
+                if (a_key == "ClearingEnabled") return BoolStr(ex.clearingEnabled);
+                if (a_key == "RepeatClearMult") return FormatFloat(ex.repeatClearMult);
+            } else if (a_section == "Exploration.Discovery") {
+                const auto& d = a_cfg.exploration.discovery;
+                if (a_key == "City") return FormatFloat(d.cityXP);
+                if (a_key == "Town") return FormatFloat(d.townXP);
+                if (a_key == "Settlement") return FormatFloat(d.settlementXP);
+                if (a_key == "Cave") return FormatFloat(d.caveXP);
+                if (a_key == "Camp") return FormatFloat(d.campXP);
+                if (a_key == "Fort") return FormatFloat(d.fortXP);
+                if (a_key == "NordicRuin") return FormatFloat(d.nordicRuinXP);
+                if (a_key == "DwemerRuin") return FormatFloat(d.dwemerRuinXP);
+                if (a_key == "DragonLair") return FormatFloat(d.dragonLairXP);
+                if (a_key == "Doomstone") return FormatFloat(d.doomstoneXP);
+                if (a_key == "Shrine") return FormatFloat(d.shrineXP);
+                if (a_key == "OrcStronghold") return FormatFloat(d.orcStrongholdXP);
+                if (a_key == "GiantCamp") return FormatFloat(d.giantCampXP);
+                if (a_key == "Grove") return FormatFloat(d.groveXP);
+                if (a_key == "Landmark") return FormatFloat(d.landmarkXP);
+                if (a_key == "Default") return FormatFloat(d.defaultXP);
+            } else if (a_section == "Exploration.Clearing") {
+                const auto& c = a_cfg.exploration.clearing;
+                if (a_key == "Cave") return FormatFloat(c.caveXP);
+                if (a_key == "Camp") return FormatFloat(c.campXP);
+                if (a_key == "Fort") return FormatFloat(c.fortXP);
+                if (a_key == "NordicRuin") return FormatFloat(c.nordicRuinXP);
+                if (a_key == "DwemerRuin") return FormatFloat(c.dwemerRuinXP);
+                if (a_key == "DragonLair") return FormatFloat(c.dragonLairXP);
+                if (a_key == "Shrine") return FormatFloat(c.shrineXP);
+                if (a_key == "OrcStronghold") return FormatFloat(c.orcStrongholdXP);
+                if (a_key == "GiantCamp") return FormatFloat(c.giantCampXP);
+                if (a_key == "Default") return FormatFloat(c.defaultXP);
+            } else if (a_section == "Books") {
+                const auto& bk = a_cfg.books;
+                if (a_key == "Enabled") return BoolStr(bk.enabled);
+                if (a_key == "MinValue") return std::to_string(bk.minValue);
+                if (a_key == "BaseXP") return FormatFloat(bk.baseXP);
+                if (a_key == "ValueSqrtMult") return FormatFloat(bk.valueSqrtMult);
+                if (a_key == "MaxXP") return FormatFloat(bk.maxXP);
+                if (a_key == "ExcludeNotesAndRecipes") return BoolStr(bk.excludeNotesAndRecipes);
+                if (a_key == "ExcludeSkillBooks") return BoolStr(bk.excludeSkillBooks);
+                if (a_key == "ExcludeSpellTomes") return BoolStr(bk.excludeSpellTomes);
+            } else if (a_section == "Kills") {
+                const auto& kl = a_cfg.kills;
+                if (a_key == "Enabled") return BoolStr(kl.enabled);
+                if (a_key == "HostileOnly") return BoolStr(kl.hostileOnly);
+                if (a_key == "DamageThreshold") return FormatFloat(kl.damageThreshold);
+                if (a_key == "CountMinionDamage") return BoolStr(kl.countMinionDamage);
+                if (a_key == "CountFollowerDamage") return BoolStr(kl.countFollowerDamage);
+                if (a_key == "KillSummonedOrReanimatedXP") return BoolStr(kl.killSummonedOrReanimatedXP);
+                if (a_key == "EnvironmentalTagWindow") return FormatFloat(kl.environmentalTagWindow);
+                if (a_key == "LevelFactor") return FormatFloat(kl.levelFactor);
+                if (a_key == "MinLevelMult") return FormatFloat(kl.minLevelMult);
+                if (a_key == "MaxLevelMult") return FormatFloat(kl.maxLevelMult);
+                if (a_key == "BossMult") return FormatFloat(kl.bossMult);
+                if (a_key == "UniqueMult") return FormatFloat(kl.uniqueMult);
+                if (a_key == "PartySplitEnabled") return BoolStr(kl.partySplitEnabled);
+                if (a_key == "PartyEngageRadius") return FormatFloat(kl.partyEngageRadius);
+                if (a_key == "PerFollowerPenalty") return FormatFloat(kl.perFollowerPenalty);
+                if (a_key == "MinPartyMult") return FormatFloat(kl.minPartyMult);
+            } else if (a_section == "Kills.BaseXP") {
+                const auto& bx = a_cfg.kills.baseXP;
+                if (a_key == "Dragon") return FormatFloat(bx.dragon);
+                if (a_key == "DragonPriest") return FormatFloat(bx.dragonPriest);
+                if (a_key == "Giant") return FormatFloat(bx.giant);
+                if (a_key == "Daedra") return FormatFloat(bx.daedra);
+                if (a_key == "DwarvenAutomaton") return FormatFloat(bx.dwarvenAutomaton);
+                if (a_key == "Vampire") return FormatFloat(bx.vampire);
+                if (a_key == "Humanoid") return FormatFloat(bx.humanoid);
+                if (a_key == "Undead") return FormatFloat(bx.undead);
+                if (a_key == "Beast") return FormatFloat(bx.beast);
+                if (a_key == "Critter") return FormatFloat(bx.critter);
             }
             return std::nullopt;
         }
@@ -243,37 +566,81 @@ namespace Settings
             return out.str();
         }
 
+        struct SectionSpec
+        {
+            const char* section;
+            std::initializer_list<const char*> keys;
+        };
+
+        [[nodiscard]] const std::vector<SectionSpec>& AllSectionSpecs(bool a_includeActivePreset)
+        {
+            static const std::vector<SectionSpec> kMainSpecs{
+                { "General", { "ActivePreset", "GlobalXPMult", "CoalesceWindow", "HudFeedback" } },
+                { "SkillXP", { "SkillXPWeight" } },
+                { "SkillXP.Weights", {
+                                         "OneHanded", "TwoHanded", "Archery", "Block", "Smithing", "HeavyArmor",
+                                         "LightArmor", "Pickpocket", "Lockpicking", "Sneak", "Alchemy", "Speech",
+                                         "Alteration", "Conjuration", "Destruction", "Illusion", "Restoration", "Enchanting" } },
+                { "Curve", { "Mode", "Base", "Linear", "Quadratic", "Exponent", "MaxPlayerLevel", "PreserveProgressOnCurveChange" } },
+                { "Quests", {
+                                "Enabled", "ObjectivesEnabled", "RequireDisplayedObjective", "HonorNoStatsTrackingFlag",
+                                "FilterUnnamedOrEmpty", "NewGameGraceSeconds", "PostLoadGraceSeconds", "RadiantQuestMult",
+                                "MainQuestXP", "MagesGuildXP", "ThievesGuildXP", "DarkBrotherhoodXP", "CompanionsXP",
+                                "CivilWarXP", "DawnguardXP", "DragonbornXP", "DaedricQuestXP", "SideQuestXP",
+                                "MiscQuestXP", "NoneTypeQuestXP", "ObjectiveXP", "MiscObjectiveXP" } },
+                { "Exploration", { "DiscoveryEnabled", "ClearingEnabled", "RepeatClearMult" } },
+                { "Exploration.Discovery", {
+                                               "City", "Town", "Settlement", "Cave", "Camp", "Fort", "NordicRuin", "DwemerRuin",
+                                               "DragonLair", "Doomstone", "Shrine", "OrcStronghold", "GiantCamp", "Grove", "Landmark", "Default" } },
+                { "Exploration.Clearing", {
+                                              "Cave", "Camp", "Fort", "NordicRuin", "DwemerRuin",
+                                              "DragonLair", "Shrine", "OrcStronghold", "GiantCamp", "Default" } },
+                { "Books", {
+                               "Enabled", "MinValue", "BaseXP", "ValueSqrtMult", "MaxXP",
+                               "ExcludeNotesAndRecipes", "ExcludeSkillBooks", "ExcludeSpellTomes" } },
+                { "Kills", {
+                               "Enabled", "HostileOnly", "DamageThreshold", "CountMinionDamage", "CountFollowerDamage",
+                               "KillSummonedOrReanimatedXP", "EnvironmentalTagWindow", "LevelFactor", "MinLevelMult", "MaxLevelMult",
+                               "BossMult", "UniqueMult", "PartySplitEnabled", "PartyEngageRadius", "PerFollowerPenalty", "MinPartyMult" } },
+                { "Kills.BaseXP", {
+                                      "Dragon", "DragonPriest", "Giant", "Daedra", "DwarvenAutomaton",
+                                      "Vampire", "Humanoid", "Undead", "Beast", "Critter" } },
+            };
+
+            static const std::vector<SectionSpec> kPresetSpecs = [] {
+                auto copy = kMainSpecs;
+                copy[0] = { "General", { "GlobalXPMult", "CoalesceWindow", "HudFeedback" } };
+                return copy;
+            }();
+
+            return a_includeActivePreset ? kMainSpecs : kPresetSpecs;
+        }
+
         [[nodiscard]] std::string RenderFullDocument(const Config& a_cfg, bool a_isPreset, std::string_view a_headerTitle)
         {
             std::ostringstream out;
             out << "# " << a_headerTitle << "\n\n";
-            out << "[General]\n";
-            if (!a_isPreset) {
-                out << "ActivePreset = " << EscapeTomlString(a_cfg.activePreset) << "\n";
+
+            for (const auto& spec : AllSectionSpecs(!a_isPreset)) {
+                out << "[" << spec.section << "]\n";
+                for (const char* key : spec.keys) {
+                    if (auto val = FormatKeyValue(spec.section, key, a_cfg, !a_isPreset)) {
+                        out << key << " = " << *val << "\n";
+                    }
+                }
+                out << "\n";
+
+                if (std::string_view(spec.section) == "Curve") {
+                    out << RenderBreakpoints(a_cfg) << "\n";
+                } else if (std::string_view(spec.section) == "Quests" && !a_cfg.quests.customTypes.empty()) {
+                    out << "[Quests.CustomTypes]\n";
+                    for (const auto& ct : a_cfg.quests.customTypes) {
+                        out << "\"" << ct.typeID << "\" = " << FormatFloat(ct.xp) << "\n";
+                    }
+                    out << "\n";
+                }
             }
-            out << "GlobalXPMult = " << FormatFloat(a_cfg.globalXPMult) << "\n";
-            out << "CoalesceWindow = " << FormatFloat(a_cfg.coalesceWindow) << "\n";
-            out << "HudFeedback = " << EscapeTomlString(HudFeedbackToString(a_cfg.hudFeedback)) << "\n\n";
 
-            out << "[SkillXP]\n";
-            out << "SkillXPWeight = " << FormatFloat(a_cfg.skillXPWeight) << "\n\n";
-
-            out << "[SkillXP.Weights]\n";
-            for (std::size_t i = 0; i < kSkillCount; ++i) {
-                out << kSkills[i].key << " = " << FormatFloat(a_cfg.perSkillWeights[i]) << "\n";
-            }
-            out << "\n";
-
-            out << "[Curve]\n";
-            out << "Mode = " << EscapeTomlString(CurveModeToString(a_cfg.curveMode)) << "\n";
-            out << "Base = " << FormatFloat(a_cfg.formulaBase) << "\n";
-            out << "Linear = " << FormatFloat(a_cfg.formulaLinear) << "\n";
-            out << "Quadratic = " << FormatFloat(a_cfg.formulaQuadratic) << "\n";
-            out << "Exponent = " << FormatFloat(a_cfg.formulaExponent) << "\n";
-            out << "MaxPlayerLevel = " << a_cfg.maxPlayerLevel << "\n";
-            out << "PreserveProgressOnCurveChange = " << (a_cfg.preserveProgressOnCurveChange ? "true" : "false") << "\n\n";
-
-            out << RenderBreakpoints(a_cfg);
             return out.str();
         }
 
@@ -317,8 +684,10 @@ namespace Settings
 
             std::filesystem::rename(tmp, a_target, ec);
             if (ec) {
+                ec.clear();
                 std::filesystem::copy_file(tmp, a_target, std::filesystem::copy_options::overwrite_existing, ec);
-                std::filesystem::remove(tmp);
+                std::error_code rmEc;
+                std::filesystem::remove(tmp, rmEc);
                 if (ec) {
                     logger::error("Failed to replace {}: {}", a_target.string(), ec.message());
                     return false;
@@ -357,6 +726,11 @@ namespace Settings
     std::filesystem::path PresetsDir()
     {
         return ConfigRoot() / "Presets";
+    }
+
+    std::filesystem::path OverridesDir()
+    {
+        return ConfigRoot() / "Overrides";
     }
 
     const char* CurveModeToString(CurveMode a_mode) noexcept
@@ -419,13 +793,18 @@ namespace Settings
             ApplyTableToConfig(tbl, fresh);
             g_config = std::move(fresh);
             logger::info(
-                "Loaded {}: preset={}, curve={}, skillXPWeight={:.2f}, globalMult={:.2f}, maxLevel={}.",
+                "Loaded {}: preset={}, curve={}, skillXPWeight={:.2f}, globalMult={:.2f}, maxLevel={}, quests={}, discovery={}, clearing={}, books={}, kills={}.",
                 path.string(),
                 g_config.activePreset,
                 CurveModeToString(g_config.curveMode),
                 g_config.skillXPWeight,
                 g_config.globalXPMult,
-                g_config.maxPlayerLevel);
+                g_config.maxPlayerLevel,
+                g_config.quests.enabled,
+                g_config.exploration.discoveryEnabled,
+                g_config.exploration.clearingEnabled,
+                g_config.books.enabled,
+                g_config.kills.enabled);
             return true;
         } catch (const toml::parse_error& err) {
             logger::error("Failed to parse {}: {}", path.string(), err.description());
@@ -463,6 +842,7 @@ namespace Settings
         std::string currentSection;
         bool skippingBreakpoint = false;
         bool wroteBreakpoints = false;
+        bool sawCustomQuestTypes = false;
 
         struct RequiredKey
         {
@@ -470,25 +850,24 @@ namespace Settings
             const char* key;
             bool seen{ false };
         };
-        std::vector<RequiredKey> required{
-            { "General", "ActivePreset" },
-            { "General", "GlobalXPMult" },
-            { "General", "CoalesceWindow" },
-            { "General", "HudFeedback" },
-            { "SkillXP", "SkillXPWeight" },
-            { "Curve", "Mode" },
-            { "Curve", "Base" },
-            { "Curve", "Linear" },
-            { "Curve", "Quadratic" },
-            { "Curve", "Exponent" },
-            { "Curve", "MaxPlayerLevel" },
-            { "Curve", "PreserveProgressOnCurveChange" },
-        };
-        for (const auto& sk : kSkills) {
-            required.push_back({ "SkillXP.Weights", sk.key, false });
+        std::vector<RequiredKey> required;
+        for (const auto& spec : AllSectionSpecs(true)) {
+            for (const char* k : spec.keys) {
+                required.push_back({ spec.section, k, false });
+            }
         }
 
+        auto flushCustomQuestTypes = [&]() {
+            for (const auto& ct : g_config.quests.customTypes) {
+                outLines.push_back(std::format("\"{}\" = {}", ct.typeID, FormatFloat(ct.xp)));
+            }
+        };
+
         auto flushMissingForSection = [&](std::string_view a_sec) {
+            if (a_sec == "Quests.CustomTypes") {
+                flushCustomQuestTypes();
+                return;
+            }
             for (auto& rk : required) {
                 if (!rk.seen && a_sec == rk.section) {
                     if (auto val = FormatKeyValue(rk.section, rk.key, g_config, true)) {
@@ -542,13 +921,16 @@ namespace Settings
                         flushMissingForSection(currentSection);
                         skippingBreakpoint = false;
                         currentSection = Trim(std::string_view(trimmed).substr(1, closeBracket - 1));
+                        if (currentSection == "Quests.CustomTypes") {
+                            sawCustomQuestTypes = true;
+                        }
                         outLines.push_back(line);
                         continue;
                     }
                 }
             }
 
-            if (skippingBreakpoint) {
+            if (skippingBreakpoint || currentSection == "Quests.CustomTypes") {
                 if (!trimmed.empty() && trimmed.front() == '#') {
                     outLines.push_back(line);
                 }
@@ -559,10 +941,11 @@ namespace Settings
             std::string key;
             std::string suffix;
             if (TrySplitKeyLine(line, indent, key, suffix)) {
-                if (auto val = FormatKeyValue(currentSection, key, g_config, true)) {
-                    outLines.push_back(std::format("{}{} = {}{}", indent, key, *val, suffix));
+                const std::string cleanKey = UnquoteKey(key);
+                if (auto val = FormatKeyValue(currentSection, cleanKey, g_config, true)) {
+                    outLines.push_back(std::format("{}{} = {}{}", indent, cleanKey, *val, suffix));
                     for (auto& rk : required) {
-                        if (currentSection == rk.section && key == rk.key) rk.seen = true;
+                        if (currentSection == rk.section && cleanKey == rk.key) rk.seen = true;
                     }
                     continue;
                 }
@@ -572,18 +955,18 @@ namespace Settings
         }
         flushMissingForSection(currentSection);
 
-        for (const char* sec : { "General", "SkillXP", "SkillXP.Weights", "Curve" }) {
+        for (const auto& spec : AllSectionSpecs(true)) {
             bool anyMissing = false;
             for (const auto& rk : required) {
-                if (!rk.seen && std::string_view(sec) == rk.section) {
+                if (!rk.seen && std::string_view(spec.section) == rk.section) {
                     anyMissing = true;
                     break;
                 }
             }
             if (anyMissing) {
                 if (!outLines.empty() && !outLines.back().empty()) outLines.emplace_back();
-                outLines.push_back(std::format("[{}]", sec));
-                flushMissingForSection(sec);
+                outLines.push_back(std::format("[{}]", spec.section));
+                flushMissingForSection(spec.section);
             }
         }
 
@@ -594,6 +977,12 @@ namespace Settings
             while (std::getline(bpStream, bpLine)) {
                 outLines.push_back(bpLine);
             }
+        }
+
+        if (!sawCustomQuestTypes && !g_config.quests.customTypes.empty()) {
+            if (!outLines.empty() && !outLines.back().empty()) outLines.emplace_back();
+            outLines.emplace_back("[Quests.CustomTypes]");
+            flushCustomQuestTypes();
         }
 
         std::ostringstream finalOut;
@@ -636,7 +1025,7 @@ namespace Settings
 
         try {
             const auto tbl = toml::parse_file(path.string());
-            Config updated = g_config;
+            Config updated{};
             ApplyTableToConfig(tbl, updated);
             updated.activePreset = std::string(a_presetName);
             g_config = std::move(updated);

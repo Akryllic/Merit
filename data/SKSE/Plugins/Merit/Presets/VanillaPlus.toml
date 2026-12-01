@@ -1,4 +1,4 @@
-# Vanilla+: full vanilla skill-rank XP and GMST curve alongside bonus Merit XP.
+# Vanilla+: full vanilla skill-rank XP and GMST curve alongside modest bonus Merit XP from deeds.
 
 [General]
 GlobalXPMult = 1.0
@@ -41,3 +41,102 @@ PreserveProgressOnCurveChange = true
 Level = 1
 Base = 75.0
 Slope = 25.0
+
+[Quests]
+Enabled = true
+ObjectivesEnabled = true
+RequireDisplayedObjective = true
+HonorNoStatsTrackingFlag = true
+FilterUnnamedOrEmpty = true
+NewGameGraceSeconds = 10.0
+PostLoadGraceSeconds = 3.0
+RadiantQuestMult = 0.5
+MainQuestXP = 60.0
+MagesGuildXP = 40.0
+ThievesGuildXP = 40.0
+DarkBrotherhoodXP = 40.0
+CompanionsXP = 40.0
+CivilWarXP = 45.0
+DawnguardXP = 50.0
+DragonbornXP = 50.0
+DaedricQuestXP = 50.0
+SideQuestXP = 35.0
+MiscQuestXP = 15.0
+NoneTypeQuestXP = 0.0
+ObjectiveXP = 8.0
+MiscObjectiveXP = 10.0
+
+[Exploration]
+DiscoveryEnabled = true
+ClearingEnabled = true
+RepeatClearMult = 0.3
+
+[Exploration.Discovery]
+City = 20.0
+Town = 15.0
+Settlement = 10.0
+Cave = 10.0
+Camp = 8.0
+Fort = 12.0
+NordicRuin = 12.0
+DwemerRuin = 15.0
+DragonLair = 18.0
+Doomstone = 15.0
+Shrine = 15.0
+OrcStronghold = 12.0
+GiantCamp = 10.0
+Grove = 8.0
+Landmark = 8.0
+Default = 8.0
+
+[Exploration.Clearing]
+Cave = 30.0
+Camp = 25.0
+Fort = 35.0
+NordicRuin = 40.0
+DwemerRuin = 50.0
+DragonLair = 45.0
+Shrine = 40.0
+OrcStronghold = 35.0
+GiantCamp = 35.0
+Default = 30.0
+
+[Books]
+Enabled = true
+MinValue = 25
+BaseXP = 3.0
+ValueSqrtMult = 0.4
+MaxXP = 15.0
+ExcludeNotesAndRecipes = true
+ExcludeSkillBooks = true
+ExcludeSpellTomes = true
+
+[Kills]
+Enabled = true
+HostileOnly = true
+DamageThreshold = 0.2
+CountMinionDamage = true
+CountFollowerDamage = false
+KillSummonedOrReanimatedXP = false
+EnvironmentalTagWindow = 10.0
+LevelFactor = 0.75
+MinLevelMult = 0.25
+MaxLevelMult = 1.75
+BossMult = 1.5
+UniqueMult = 1.25
+PartySplitEnabled = true
+PartyEngageRadius = 3000.0
+PerFollowerPenalty = 0.2
+MinPartyMult = 0.4
+
+[Kills.BaseXP]
+Dragon = 80.0
+DragonPriest = 65.0
+Giant = 35.0
+Daedra = 18.0
+DwarvenAutomaton = 16.0
+Vampire = 14.0
+Humanoid = 8.0
+Undead = 8.0
+Beast = 6.0
+Critter = 1.0
