@@ -1,0 +1,61 @@
+# Merit core configuration.
+# Edits made in-game through FLICK save back here without stripping comments.
+
+[General]
+ActivePreset = "ClassicRPG"
+GlobalXPMult = 1.0          # Top-level XP multiplier across Merit sources and Hybrid Skill-XP.
+CoalesceWindow = 1.0        # Seconds to batch rapid XP bursts into a single HUD step (0 = instant).
+HudFeedback = "AnimatedMeter" # AnimatedMeter | TopLeftNotification | Silent
+
+[SkillXP]
+# 0.0 = pure decoupled RPG leveling (skills grant 0 character XP).
+# 0.15..0.25 = hybrid RPG (skills contribute gently alongside deeds).
+# 1.0 = full vanilla skill-rank XP alongside Merit XP.
+SkillXPWeight = 0.0
+
+[SkillXP.Weights]
+OneHanded = 1.0
+TwoHanded = 1.0
+Archery = 1.0
+Block = 1.0
+Smithing = 1.0
+HeavyArmor = 1.0
+LightArmor = 1.0
+Pickpocket = 1.0
+Lockpicking = 1.0
+Sneak = 1.0
+Alchemy = 1.0
+Speech = 1.0
+Alteration = 1.0
+Conjuration = 1.0
+Destruction = 1.0
+Illusion = 1.0
+Restoration = 1.0
+Enchanting = 1.0
+
+[Curve]
+# Vanilla = live fXPLevelUpBase + Level * fXPLevelUpMult.
+# Formula = Base + Linear * Level + Quadratic * Level^Exponent.
+# Breakpoints = piecewise level bands defined under [[Curve.Breakpoints]].
+Mode = "Formula"
+Base = 75.0
+Linear = 25.0
+Quadratic = 0.0
+Exponent = 2.0
+MaxPlayerLevel = 0          # 0 = uncapped.
+PreserveProgressOnCurveChange = true
+
+[[Curve.Breakpoints]]
+Level = 1
+Base = 75.0
+Slope = 20.0
+
+[[Curve.Breakpoints]]
+Level = 16
+Base = 400.0
+Slope = 30.0
+
+[[Curve.Breakpoints]]
+Level = 41
+Base = 1150.0
+Slope = 45.0

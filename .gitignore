@@ -1,0 +1,9 @@
+build/
+install/
+out/
+.vs/
+.cache/
+vcpkg_installed/
+compile_commands.json
+CMakeUserPresets.json
+__pycache__/

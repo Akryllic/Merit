@@ -1,0 +1,53 @@
+# Hardcore Slow Burn: pure decoupled progression tuned for long 200-400 hour modlists with an 80 cap.
+
+[General]
+GlobalXPMult = 0.65
+CoalesceWindow = 1.25
+HudFeedback = "AnimatedMeter"
+
+[SkillXP]
+SkillXPWeight = 0.0
+
+[SkillXP.Weights]
+OneHanded = 1.0
+TwoHanded = 1.0
+Archery = 1.0
+Block = 1.0
+Smithing = 1.0
+HeavyArmor = 1.0
+LightArmor = 1.0
+Pickpocket = 1.0
+Lockpicking = 1.0
+Sneak = 1.0
+Alchemy = 1.0
+Speech = 1.0
+Alteration = 1.0
+Conjuration = 1.0
+Destruction = 1.0
+Illusion = 1.0
+Restoration = 1.0
+Enchanting = 1.0
+
+[Curve]
+Mode = "Breakpoints"
+Base = 100.0
+Linear = 30.0
+Quadratic = 0.5
+Exponent = 2.0
+MaxPlayerLevel = 80
+PreserveProgressOnCurveChange = true
+
+[[Curve.Breakpoints]]
+Level = 1
+Base = 100.0
+Slope = 25.0
+
+[[Curve.Breakpoints]]
+Level = 16
+Base = 500.0
+Slope = 40.0
+
+[[Curve.Breakpoints]]
+Level = 41
+Base = 1550.0
+Slope = 65.0
